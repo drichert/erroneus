@@ -39,6 +39,9 @@
     if(~erroneusGuiRefreshTransport.notNil, {
         { ~erroneusGuiRefreshTransport.value; }.defer;
     });
+    if(~erroneusMainRefreshTransport.notNil, {
+        { ~erroneusMainRefreshTransport.value; }.defer;
+    });
 };
 
 ~erroneusSetTempo = { |bpm|
@@ -95,6 +98,9 @@
             ~erroneusTrackDivisions[track] = division;
             if(~erroneusGuiRefreshGrainSync.notNil, {
                 { ~erroneusGuiRefreshGrainSync.value; }.defer;
+            });
+            if(~erroneusMainRefreshGrainSync.notNil, {
+                { ~erroneusMainRefreshGrainSync.value; }.defer;
             });
         }, {
             "Choose a running track 0-3 and clock division 0, 1, 2, 4, 8, or 16.".warn;
@@ -618,6 +624,9 @@
 // GUI caches describe the current Synth session, not the previous one.
 // Called only after the new tracks and their control state are initialized.
 ~erroneusResetPanelState = {
+    ~erroneusMainValues = if(~erroneusMainMakeDefaults.notNil, {
+        Array.fill(4, { |i| ~erroneusMainMakeDefaults.value(i) })
+    }, { nil });
     ~erroneusGuiValues = if(~erroneusGuiMakeDefaults.notNil, {
         Array.fill(4, { |i| ~erroneusGuiMakeDefaults.value(i) })
     }, { nil });
@@ -628,6 +637,10 @@
         if(~erroneusGuiWindow.notNil and: { ~erroneusGuiValues.notNil }, {
             ~erroneusGuiRefresh.value;
             ~erroneusGuiRefreshTransport.value;
+        });
+        if(~erroneusMainWindow.notNil and: { ~erroneusMainValues.notNil }, {
+            ~erroneusMainRefresh.value;
+            ~erroneusMainRefreshTransport.value;
         });
         if(~erroneusModWindow.notNil and: { ~erroneusModStates.notNil }, {
             ~erroneusModRefresh.value;

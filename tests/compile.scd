@@ -63,6 +63,12 @@ try({
         Error("Erroneus GUI function was not loaded").throw;
     });
     "ERRONEUS_GUI_COMPILE_OK".postln;
+    ~erroneusMainGuiCompileOnly = true;
+    thisProcess.interpreter.executeFile("erroneus-main-gui.scd");
+    if(~erroneusOpenMainGUI.isNil, {
+        Error("Erroneus main GUI function was not loaded").throw;
+    });
+    "ERRONEUS_MAIN_GUI_COMPILE_OK".postln;
     ~erroneusModGuiCompileOnly = true;
     thisProcess.interpreter.executeFile("erroneus-mod-gui.scd");
     if(~erroneusOpenModGUI.isNil, {

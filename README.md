@@ -58,6 +58,10 @@ No audio files required: each track has its own simple built-in source. You can 
 | `sourceMode` | 0 = synthesized internal source; 1 = live stereo input |
 | `inputGain` | Live-input gain only, 0–2×; default 0.25× (approximately -12 dB). Smoothed over 40 ms. |
 
+## Main panel (all four tracks)
+
+`erroneus-main-gui.scd` opens a consolidated panel: one column per track (capture freeze, source, grain sync, reset, and all 16 sliders), with master BPM/transport and SILENCE ALL on top. The **Samples...** and **Modulation...** buttons open the existing sample and modulation dialogs. It keeps its own state, so it can run alongside or instead of `erroneus-gui.scd`, which is unchanged.
+
 ## Slider testing panel
 
 The optional `erroneus-gui.scd` opens a simple track-selectable control panel, no extra dependencies. It contains 16 continuously adjustable sliders with current numeric values, plus capture freeze, source selection, reset track, and SILENCE ALL buttons.

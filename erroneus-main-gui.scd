@@ -1,0 +1,249 @@
+// Erroneus: consolidated main panel. All four tracks side by side, with
+// master clock on top and buttons that open the Samples and Modulation dialogs.
+// Standalone: has its own state (~erroneusMain*), independent of erroneus-gui.scd.
+// Start erroneus-v0.scd first. For headless parsing: ~erroneusMainGuiCompileOnly = true.
+
+(
+~erroneusMainSpecs = [
+    // key, label, min, max, warp, initial
+    [\amp,       "Level",        0.0,     0.25, \lin, 0.115],
+    [\inputGain, "Input gain x", 0.0,      2.0, \lin, 0.25],
+    [\grainMix,  "Grain mix",    0.0,     1.0,  \lin, 0.8],
+    [\density,   "Grains / sec", 0.0,    40.0,  \lin, 15.0],
+    [\grainDur,  "Grain length", 0.018,   1.3,  \exp, 0.22],
+    [\pitch,     "Grain pitch", -4.0,     4.0,  \lin, 1.0],
+    [\position,  "Position",     0.0,     1.0,  \lin, 0.35],
+    [\scanHz,    "Scan Hz",     -0.20,    0.20, \lin, 0.0],
+    [\spray,     "Position drift", 0.0,   0.25, \lin, 0.025],
+    [\ringMix,   "Resonance",    0.0,     1.0,  \lin, 0.35],
+    [\root,      "Resonator Hz", 40.0, 1000.0,  \exp, 110.0],
+    [\ringTime,  "Ring decay",   0.02,    0.8,  \exp, 0.15],
+    [\drive,     "Drive",        0.0,     1.0,  \lin, 0.15],
+    [\space,     "Reverb",       0.0,     1.0,  \lin, 0.35],
+    [\feedback,  "Feedback",     0.0,    0.85,  \lin, 0.2],
+    [\evolve,    "Random evolve", 0.0,    1.0,  \lin, 0.25]
+];
+
+~erroneusMainMakeDefaults = { |trackIndex|
+    var values;
+    values = IdentityDictionary.new;
+    ~erroneusMainSpecs.do({ |entry| values[entry[0]] = entry[5] });
+    values[\root] = [55.0, 80.0, 135.0, 220.0][trackIndex];
+    values[\density] = [12.0, 16.0, 10.0, 19.0][trackIndex];
+    values[\pitch] = [1.0, 0.5, 1.5, -0.75][trackIndex];
+    values[\freeze] = 0;
+    values[\sourceMode] = 0;
+    values
+};
+
+~erroneusMainSet = { |trackIndex, key, value|
+    if(~erroneusTracks.notNil and: { ~erroneusTracks.size > trackIndex }, {
+        ~erroneusMainValues[trackIndex][key] = value;
+        ~erroneusTracks[trackIndex].set(key, value);
+    });
+};
+
+~erroneusMainTempoSpec = ControlSpec.new(30, 300, \lin, 0.1);
+
+~erroneusMainRefreshTransport = {
+    if(~erroneusMainTempoBox.notNil, {
+        ~erroneusMainTempoBox.value_(~erroneusBPM);
+        ~erroneusMainTempoSlider.value_(~erroneusMainTempoSpec.unmap(~erroneusBPM));
+        ~erroneusMainTransportButton.value_(1 - ~erroneusClockRunning);
+    });
+};
+
+~erroneusMainRefreshGrainSync = {
+    if(~erroneusMainGrainSyncMenus.notNil and: { ~erroneusTrackDivisions.notNil }, {
+        4.do({ |t|
+            var division, synced;
+            division = ~erroneusTrackDivisions[t];
+            synced = division > 0;
+            ~erroneusMainGrainSyncMenus[t].value_(~erroneusClockDivisions.indexOf(division));
+            // Row 3 is Grains / sec; the clock owns grain rate while synced.
+            ~erroneusMainRows[t][3][1].enabled_(synced.not);
+            ~erroneusMainGrainSyncStatus[t].string_(if(synced, { "clock sets grain rate" }, { "density sets grain rate" }));
+        });
+    });
+};
+
+~erroneusMainRefresh = {
+    if(~erroneusMainRows.notNil, {
+        4.do({ |t|
+            var trackValues;
+            trackValues = ~erroneusMainValues[t];
+            ~erroneusMainRows[t].do({ |row|
+                var value;
+                value = trackValues[row[0]];
+                // value_ does not trigger slider.action, so a refresh never
+                // sends stale values to a Synth.
+                row[1].value_(row[3].unmap(value).clip(0.0, 1.0));
+                row[2].string_(value.round(0.001).asString);
+            });
+            ~erroneusMainFreezeButtons[t].value_(trackValues[\freeze].asInteger);
+            ~erroneusMainSourceButtons[t].value_(trackValues[\sourceMode].asInteger);
+        });
+        ~erroneusMainRefreshGrainSync.value;
+    });
+};
+
+~erroneusOpenMainGUI = {
+    var window, colW, colGap, left, topH, rowH, rowsTop;
+
+    if(~erroneusTracks.isNil or: { ~erroneusTracks.size != 4 }, {
+        "Start erroneus-v0.scd and wait for all four tracks before opening the GUI.".warn;
+    }, {
+        if(~erroneusMainWindow.notNil, {
+            ~erroneusMainWindow.front;
+        }, {
+            if(~erroneusMainValues.isNil, {
+                ~erroneusMainValues = Array.fill(4, { |i|
+                    ~erroneusMainMakeDefaults.value(i)
+                });
+            });
+            colW = 272;
+            colGap = 8;
+            left = 12;
+            topH = 52;
+            rowH = 26;
+            rowsTop = topH + 124;
+
+            window = Window(
+                "Erroneus | Main",
+                Rect(60, 45, left * 2 + (colW * 4) + (colGap * 3), rowsTop + (rowH * 16) + 62)
+            );
+            ~erroneusMainWindow = window;
+
+            // Top bar: dialogs, master clock, global actions.
+            Button(window, Rect(left, 12, 120, 28))
+                .states_([["Samples..."]])
+                .action_({ ~erroneusOpenSampleGUI.value; });
+            Button(window, Rect(left + 128, 12, 120, 28))
+                .states_([["Modulation..."]])
+                .action_({ ~erroneusOpenModGUI.value; });
+
+            StaticText(window, Rect(left + 270, 14, 80, 24)).string_("Master BPM");
+            ~erroneusMainTempoBox = NumberBox(window, Rect(left + 352, 14, 70, 24))
+                .clipLo_(30).clipHi_(300).step_(0.1).decimals_(1)
+                .action_({ |box|
+                    ~erroneusSetTempo.value(box.value);
+                    ~erroneusMainRefreshTransport.value;
+                });
+            ~erroneusMainTempoSlider = Slider(window, Rect(left + 430, 16, 170, 20))
+                .action_({ |widget|
+                    var bpm;
+                    bpm = ~erroneusMainTempoSpec.map(widget.value);
+                    ~erroneusSetTempo.value(bpm);
+                    ~erroneusMainTempoBox.value_(bpm);
+                });
+            ~erroneusMainTransportButton = Button(window, Rect(left + 610, 12, 110, 28))
+                .states_([["Pause clock"], ["Resume clock"]])
+                .action_({ |button| ~erroneusSetClockRunning.value(1 - button.value); });
+            Button(window, Rect(left + 728, 12, 100, 28))
+                .states_([["Reset clock"]])
+                .action_({ ~erroneusResetClock.value; });
+
+            Button(window, Rect(window.bounds.width - left - 130, 12, 130, 28))
+                .states_([["SILENCE ALL", Color.white, Color.new255(170, 40, 40)]])
+                .action_({
+                    4.do({ |i|
+                        ~erroneusMainValues[i][\amp] = 0;
+                        ~erroneusMainValues[i][\feedback] = 0;
+                        ~erroneusTracks[i].set(\amp, 0, \feedback, 0);
+                    });
+                    ~erroneusMainRefresh.value;
+                });
+
+            ~erroneusMainRows = Array.fill(4, { List.new });
+            ~erroneusMainFreezeButtons = Array.newClear(4);
+            ~erroneusMainSourceButtons = Array.newClear(4);
+            ~erroneusMainGrainSyncMenus = Array.newClear(4);
+            ~erroneusMainGrainSyncStatus = Array.newClear(4);
+
+            4.do({ |t|
+                var x, header, syncMenu, syncStatus;
+                x = left + (t * (colW + colGap));
+
+                header = StaticText(window, Rect(x, topH + 4, colW, 22));
+                header.string_("TRACK " ++ (t + 1));
+                header.font_(Font.default.boldVariant);
+
+                ~erroneusMainFreezeButtons[t] = Button(window, Rect(x, topH + 30, 132, 24))
+                    .states_([["Capture: ON"], ["Capture: FROZEN"]])
+                    .action_({ |button| ~erroneusMainSet.value(t, \freeze, button.value); });
+                ~erroneusMainSourceButtons[t] = Button(window, Rect(x + 136, topH + 30, 136, 24))
+                    .states_([["Source: Synth"], ["Source: Input"]])
+                    .action_({ |button| ~erroneusMainSet.value(t, \sourceMode, button.value); });
+
+                syncMenu = PopUpMenu(window, Rect(x, topH + 60, 132, 24));
+                syncMenu.items_(["Free (Dust)", "1/4 - quarter", "1/8 - eighth", "1/16 - sixteenth", "1/32", "1/64"]);
+                syncMenu.action_({ |menu|
+                    ~erroneusSetTrackDivision.value(t, ~erroneusClockDivisions[menu.value]);
+                    ~erroneusMainRefreshGrainSync.value;
+                });
+                syncStatus = StaticText(window, Rect(x + 138, topH + 60, 134, 24));
+                syncStatus.font_(Font.default.copy.size_(10));
+                ~erroneusMainGrainSyncMenus[t] = syncMenu;
+                ~erroneusMainGrainSyncStatus[t] = syncStatus;
+
+                Button(window, Rect(x, topH + 90, 132, 24))
+                    .states_([["Reset track"]])
+                    .action_({
+                        ~erroneusMainValues[t] = ~erroneusMainMakeDefaults.value(t);
+                        ~erroneusMainValues[t].keysValuesDo({ |key, value|
+                            ~erroneusTracks[t].set(key, value);
+                        });
+                        ~erroneusSetTrackDivision.value(t, 0);
+                        ~erroneusMainRefresh.value;
+                    });
+
+                ~erroneusMainSpecs.do({ |entry, index|
+                    var key, spec, y, slider, readout;
+                    key = entry[0];
+                    spec = ControlSpec.new(entry[2], entry[3], entry[4]);
+                    y = rowsTop + (index * rowH);
+                    StaticText(window, Rect(x, y, 92, 22))
+                        .string_(entry[1])
+                        .font_(Font.default.copy.size_(11));
+                    slider = Slider(window, Rect(x + 94, y + 2, 126, 18));
+                    readout = StaticText(window, Rect(x + 224, y, 48, 22));
+                    readout.font_(Font.default.copy.size_(11));
+                    slider.action_({ |widget|
+                        var value;
+                        value = spec.map(widget.value);
+                        ~erroneusMainSet.value(t, key, value);
+                        readout.string_(value.round(0.001).asString);
+                    });
+                    ~erroneusMainRows[t].add([key, slider, readout, spec]);
+                });
+            });
+
+            StaticText(window, Rect(left, rowsTop + (rowH * 16) + 8, window.bounds.width - (left * 2), 46))
+                .string_(
+                    "Input capture Position = delay behind write head; sample/synth = buffer location. "
+                    ++ "Scan Hz 0 holds that position; Freeze holds the capture reference.\n"
+                    ++ "SILENCE ALL mutes every track; values here reflect panel changes only."
+                );
+
+            window.onClose_({
+                ~erroneusMainWindow = nil;
+                ~erroneusMainRows = nil;
+                ~erroneusMainTempoBox = nil;
+                ~erroneusMainTempoSlider = nil;
+                ~erroneusMainTransportButton = nil;
+                ~erroneusMainGrainSyncMenus = nil;
+                ~erroneusMainGrainSyncStatus = nil;
+                ~erroneusMainFreezeButtons = nil;
+                ~erroneusMainSourceButtons = nil;
+            });
+            ~erroneusMainRefresh.value;
+            ~erroneusMainRefreshTransport.value;
+            window.front;
+        });
+    });
+};
+
+if(~erroneusMainGuiCompileOnly != true, {
+    ~erroneusOpenMainGUI.value;
+});
+)
