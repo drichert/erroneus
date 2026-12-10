@@ -112,6 +112,10 @@ try({
     if(~erroneusSampleValidTrack.value(0), {
         Error("Track access must be disabled before boot").throw;
     });
+    thisProcess.interpreter.executeFile("erroneus-waveform.scd");
+    if(~erroneusWaveformAnalyze.isNil or: { ~erroneusWaveformSync.isNil }, {
+        Error("Waveform analysis did not load").throw;
+    });
     ~erroneusSampleGuiCompileOnly = true;
     thisProcess.interpreter.executeFile("erroneus-sample-gui.scd");
     if(~erroneusOpenSampleGUI.isNil or: { ~erroneusSampleRefresh.isNil }, {

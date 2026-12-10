@@ -1,0 +1,407 @@
+// Erroneus: waveform peaks, onset detection and region selection state.
+// Pure sclang analysis of the loaded file (no server needed). Loaded automatically
+// by erroneus-sample-gui.scd, which draws it; it opens no window itself. For headless parsing the test
+// suite evaluates this file directly.
+//
+// Per track, ~erroneusWaveforms[track] holds an Event:
+//   key         [session, generation, path] of the sample it describes
+//   status      \analyzing | \ready | \failed
+//   frames, sampleRate, channels
+//   levels      peak pyramid: Events (binFrames, mins, maxs), fine to coarse
+//   viewStart, viewFrames   visible frame range (zoom/pan)
+//   path        file path (deep zoom reads raw samples from it)
+//   hopFrames   frames per novelty-curve step
+//   novelty     FloatArray, positive log-energy flux, one value per hop
+//   sensitivity 0..1 (higher finds more onsets)
+//   onsets      Array of onset positions in frames (ascending)
+//   selected    Array of selected region indices (ascending)
+//
+// Regions are the spans between consecutive boundaries, where boundaries are
+// [0] ++ onsets ++ [frames]. Region i spans boundaries[i] .. boundaries[i+1].
+
+(
+~erroneusWaveformHop = 512;
+~erroneusWaveformWindow = 1024;
+~erroneusWaveformMinGapSeconds = 0.06;
+~erroneusWaveformChunkFrames = 65536;
+
+// Pick onsets from a novelty curve. A hop is an onset when it is the local
+// maximum within the minimum gap and exceeds an adaptive threshold
+// (local mean + k * local deviation), floored so near-silence never triggers.
+// sensitivity 0..1 maps to k from 4.0 (conservative) down to 0.5 (eager).
+~erroneusWaveformPickOnsets = { |novelty, hop, sampleRate, sensitivity, frames|
+    var k, floor, size, gap, halfWin, onsets, lastFrame, peakNovelty;
+    size = novelty.size;
+    onsets = List.new;
+    if(size > 2, {
+        k = 4.0 - (sensitivity.clip(0, 1) * 3.5);
+        peakNovelty = novelty.maxItem;
+        floor = peakNovelty * 0.05;
+        gap = (~erroneusWaveformMinGapSeconds * sampleRate / hop).ceil.asInteger.max(1);
+        halfWin = (0.5 * sampleRate / hop).asInteger.max(4);
+        lastFrame = -1000000000;
+        (1 .. (size - 2)).do({ |i|
+            var lo, hi, local, mean, dev, value, isMax, frame;
+            value = novelty[i];
+            if((value > floor) and: { (value >= novelty[i - 1]) and: { value > novelty[i + 1] } }, {
+                lo = (i - halfWin).max(0);
+                hi = (i + halfWin).min(size - 1);
+                local = novelty.copyRange(lo, hi);
+                mean = local.sum / local.size;
+                dev = ((local - mean).squared.sum / local.size).sqrt;
+                if(value > (mean + (k * dev)), {
+                    // Strongest peak within the gap wins.
+                    lo = (i - gap).max(0);
+                    hi = (i + gap).min(size - 1);
+                    isMax = novelty.copyRange(lo, hi).maxItem <= value;
+                    frame = i * hop;
+                    if(isMax and: { (frame - lastFrame) >= (gap * hop) }, {
+                        onsets.add(frame);
+                        lastFrame = frame;
+                    });
+                });
+            });
+        });
+    });
+    // An onset at the very start or end would create an empty region.
+    onsets.select({ |f| (f > 0) and: { f < (frames - 1) } }).asArray
+};
+
+~erroneusWaveformBoundaries = { |entry|
+    [0] ++ entry[\onsets] ++ [entry[\frames]]
+};
+
+~erroneusWaveformRegionCount = { |entry|
+    entry[\onsets].size + 1
+};
+
+~erroneusWaveformRegion = { |entry, index|
+    var b;
+    b = ~erroneusWaveformBoundaries.value(entry);
+    [b[index], b[index + 1]]
+};
+
+// Region containing a frame position.
+~erroneusWaveformRegionAt = { |entry, frame|
+    var b, found;
+    b = ~erroneusWaveformBoundaries.value(entry);
+    found = 0;
+    (b.size - 1).do({ |i|
+        if(frame >= b[i], { found = i; });
+    });
+    found.min(b.size - 2)
+};
+
+~erroneusWaveformRecompute = { |entry|
+    entry[\onsets] = ~erroneusWaveformPickOnsets.value(
+        entry[\novelty], entry[\hopFrames], entry[\sampleRate],
+        entry[\sensitivity], entry[\frames]
+    );
+    // Region indices no longer mean the same span after onsets change.
+    entry[\selected] = Array.new;
+    entry
+};
+
+// Selection semantics. mode: \replace (plain click), \toggle (ctrl-click),
+// \extend (shift-click: select every region between the anchor and index).
+~erroneusWaveformSelect = { |entry, index, mode = \replace|
+    var sel, anchor;
+    sel = entry[\selected].asArray;
+    case
+    { mode == \toggle } {
+        if(sel.includes(index), { sel = sel.reject({ |i| i == index }); }, { sel = sel ++ [index]; });
+        entry[\anchor] = index;
+    }
+    { mode == \extend } {
+        anchor = entry[\anchor] ? index;
+        sel = (anchor.min(index) .. anchor.max(index));
+    }
+    { sel = [index]; entry[\anchor] = index; };
+    entry[\selected] = sel.asSet.asArray.sort;
+    entry
+};
+
+~erroneusWaveformSelectAll = { |entry|
+    entry[\selected] = (0 .. (~erroneusWaveformRegionCount.value(entry) - 1));
+    entry
+};
+
+~erroneusWaveformClearSelection = { |entry|
+    entry[\selected] = Array.new;
+    entry[\anchor] = nil;
+    entry
+};
+
+// Selected spans as [startFrame, endFrame] pairs, ready for playback code.
+~erroneusWaveformSelectedSpans = { |track|
+    var entry;
+    entry = ~erroneusWaveforms.notNil.if({ ~erroneusWaveforms[track] }, { nil });
+    if(entry.notNil and: { entry[\status] == \ready }, {
+        entry[\selected].collect({ |i| ~erroneusWaveformRegion.value(entry, i) })
+    }, { [] })
+};
+
+// Peak pyramid: level 0 holds min/max per 32 frames of the mono mix, each
+// further level reduces the previous by 8 (32, 256, 2048, 16384 frames/bin).
+// Drawing picks the coarsest level that still has a bin per pixel.
+~erroneusWaveformBaseBin = 32;
+~erroneusWaveformLevelFactor = 8;
+~erroneusWaveformLevelCount = 4;
+~erroneusWaveformMinSpan = 256;
+
+~erroneusWaveformBuildLevels = { |mins, maxs|
+    var levels, binFrames, factor;
+    factor = ~erroneusWaveformLevelFactor;
+    binFrames = ~erroneusWaveformBaseBin;
+    levels = List.new;
+    levels.add((binFrames: binFrames, mins: mins, maxs: maxs));
+    (~erroneusWaveformLevelCount - 1).do({
+        var last, newMins, newMaxs;
+        last = levels.last;
+        newMins = last[\mins].clump(factor).collect({ |g| g.minItem });
+        newMaxs = last[\maxs].clump(factor).collect({ |g| g.maxItem });
+        binFrames = binFrames * factor;
+        levels.add((binFrames: binFrames, mins: FloatArray.newFrom(newMins), maxs: FloatArray.newFrom(newMaxs)));
+    });
+    levels.asArray
+};
+
+// --- View (zoom/pan). viewStart/viewFrames are in frames. ---
+~erroneusWaveformViewReset = { |entry|
+    entry[\viewStart] = 0;
+    entry[\viewFrames] = entry[\frames];
+    entry
+};
+
+// Long files open on their first few seconds, not squeezed to fit; Fit and
+// the scrollbar reach the rest.
+~erroneusWaveformInitialSeconds = 30;
+~erroneusWaveformViewInitial = { |entry|
+    entry[\viewStart] = 0;
+    entry[\viewFrames] = entry[\frames].min(~erroneusWaveformInitialSeconds * entry[\sampleRate]);
+    entry
+};
+
+~erroneusWaveformViewClamp = { |entry|
+    var minSpan;
+    minSpan = ~erroneusWaveformMinSpan.min(entry[\frames]);
+    entry[\viewFrames] = entry[\viewFrames].clip(minSpan, entry[\frames]);
+    entry[\viewStart] = entry[\viewStart].clip(0, entry[\frames] - entry[\viewFrames]);
+    entry
+};
+
+// factor > 1 zooms in, keeping centerFrame at the same screen position.
+~erroneusWaveformZoom = { |entry, factor, centerFrame|
+    var ratio, span;
+    span = entry[\viewFrames];
+    ratio = ((centerFrame - entry[\viewStart]) / span).clip(0, 1);
+    entry[\viewFrames] = span / factor;
+    ~erroneusWaveformViewClamp.value(entry);
+    entry[\viewStart] = centerFrame - (ratio * entry[\viewFrames]);
+    ~erroneusWaveformViewClamp.value(entry)
+};
+
+~erroneusWaveformPan = { |entry, deltaFrames|
+    entry[\viewStart] = entry[\viewStart] + deltaFrames;
+    ~erroneusWaveformViewClamp.value(entry)
+};
+
+~erroneusWaveformZoomTo = { |entry, startFrame, endFrame|
+    var pad;
+    pad = (endFrame - startFrame) * 0.03;
+    entry[\viewStart] = startFrame - pad;
+    entry[\viewFrames] = (endFrame - startFrame) + (2 * pad);
+    ~erroneusWaveformViewClamp.value(entry)
+};
+
+~erroneusWaveformZoomToSelection = { |entry|
+    var spans;
+    spans = entry[\selected].collect({ |i| ~erroneusWaveformRegion.value(entry, i) });
+    if(spans.size > 0, {
+        ~erroneusWaveformZoomTo.value(entry, spans.collect(_[0]).minItem, spans.collect(_[1]).maxItem);
+    });
+    entry
+};
+
+// Mono-mix samples for a frame range, read from disk (used when zoomed in
+// past the finest peak level). Cached on the entry.
+~erroneusWaveformRaw = { |entry, start, count|
+    var cached, file, channels, data;
+    cached = entry[\raw];
+    if(cached.notNil and: { (cached[0] <= start) and: { (cached[0] + cached[1]) >= (start + count) } }, {
+        cached
+    }, {
+        // Read a little beyond the view so small pans stay cached.
+        start = (start - count).max(0).asInteger;
+        count = (count * 3).min(entry[\frames] - start).asInteger;
+        file = SoundFile.new;
+        if(file.openRead(entry[\path].asString).not, { nil }, {
+            channels = file.numChannels;
+            data = FloatArray.newClear(count * channels);
+            file.seek(start, 0);
+            file.readData(data);
+            file.close;
+            if(channels > 1, { data = data.unlace(channels).sum / channels; });
+            entry[\raw] = [start, count, data];
+            entry[\raw]
+        });
+    })
+};
+
+// One [lo, hi] pair per pixel column for the current view.
+~erroneusWaveformColumns = { |entry, width|
+    var fpp, level, cols, raw, base;
+    fpp = entry[\viewFrames] / width;
+    cols = Array.new(width);
+    if(fpp < ~erroneusWaveformBaseBin, {
+        raw = ~erroneusWaveformRaw.value(entry, entry[\viewStart].asInteger, entry[\viewFrames].ceil.asInteger);
+        if(raw.notNil, {
+            base = raw[0];
+            width.do({ |x|
+                var i0, i1, slice;
+                i0 = ((entry[\viewStart] + (x * fpp)) - base).floor.asInteger.clip(0, raw[1] - 1);
+                i1 = ((entry[\viewStart] + ((x + 1) * fpp)) - base).ceil.asInteger.clip(i0 + 1, raw[1]);
+                slice = raw[2].copyRange(i0, i1 - 1);
+                cols.add([slice.minItem, slice.maxItem]);
+            });
+        });
+    }, {
+        level = entry[\levels][0];
+        entry[\levels].do({ |l| if(l[\binFrames] <= fpp, { level = l; }); });
+        width.do({ |x|
+            var b0, b1, bins;
+            bins = level[\mins].size;
+            b0 = ((entry[\viewStart] + (x * fpp)) / level[\binFrames]).floor.asInteger.clip(0, bins - 1);
+            b1 = ((entry[\viewStart] + ((x + 1) * fpp)) / level[\binFrames]).ceil.asInteger.clip(b0 + 1, bins);
+            cols.add([level[\mins].copyRange(b0, b1 - 1).minItem, level[\maxs].copyRange(b0, b1 - 1).maxItem]);
+        });
+    });
+    cols
+};
+
+// Analyze a file in chunks on AppClock, yielding between chunks so the GUI
+// stays responsive. Calls done(entry) on completion; failure sets \failed.
+// Reading uses SoundFile only, so no server buffer is touched.
+~erroneusWaveformAnalyze = { |path, bins, done|
+    var entry;
+    entry = (status: \analyzing, sensitivity: 0.5, selected: Array.new, onsets: Array.new, path: path.asString);
+    Routine({
+        var file, frames, channels, hop, chunk, novelty, pos, data, base;
+        var prevLog, hopCount, mins, maxs;
+        file = SoundFile.new;
+        if(file.openRead(path.asString).not, {
+            entry[\status] = \failed;
+            done.value(entry);
+        }, {
+            frames = file.numFrames;
+            channels = file.numChannels;
+            hop = ~erroneusWaveformHop;
+            base = ~erroneusWaveformBaseBin;
+            // Chunks are a multiple of both hop and base bin size.
+            chunk = ~erroneusWaveformChunkFrames;
+            mins = FloatArray.newClear((frames / base).ceil.asInteger);
+            maxs = FloatArray.newClear((frames / base).ceil.asInteger);
+            hopCount = (frames / hop).ceil.asInteger;
+            novelty = FloatArray.newClear(hopCount);
+            prevLog = nil;
+            pos = 0;
+            while({ pos < frames }, {
+                var n, mixed, groups, first;
+                n = (frames - pos).min(chunk);
+                data = FloatArray.newClear(n * channels);
+                file.readData(data);
+                mixed = if(channels == 1, { data }, {
+                    // Peaks and onset energy both use the mono mix.
+                    data.unlace(channels).sum / channels
+                });
+
+                groups = mixed.clump(base);
+                first = (pos / base).asInteger;
+                groups.do({ |g, j|
+                    mins[first + j] = g.minItem;
+                    maxs[first + j] = g.maxItem;
+                });
+
+                // Log-energy flux on non-overlapping hops of the mono mix.
+                (n / hop).ceil.asInteger.do({ |h|
+                    var seg, e, logE, index;
+                    seg = mixed.copyRange(h * hop, ((h + 1) * hop).min(n) - 1);
+                    e = seg.squared.sum / seg.size;
+                    logE = 10 * (e + 1e-10).log10; // dB
+                    index = ((pos / hop).asInteger) + h;
+                    // The first hop has no predecessor; do not report a rise.
+                    prevLog = prevLog ? logE;
+                    if(index < hopCount, {
+                        novelty[index] = (logE - prevLog).max(0);
+                    });
+                    prevLog = logE;
+                });
+                pos = pos + n;
+                0.001.wait;
+            });
+            file.close;
+            entry[\frames] = frames;
+            entry[\channels] = channels;
+            entry[\sampleRate] = file.sampleRate;
+            entry[\levels] = ~erroneusWaveformBuildLevels.value(mins, maxs);
+            entry[\hopFrames] = hop;
+            entry[\novelty] = novelty;
+            ~erroneusWaveformViewInitial.value(entry);
+            ~erroneusWaveformRecompute.value(entry);
+            entry[\status] = \ready;
+            done.value(entry);
+        });
+    }).play(AppClock);
+    entry
+};
+
+// Keep one entry per track in step with the loaded sample. Starts analysis the
+// first time a given sample (session, generation, path) is seen and discards
+// entries whose sample is unloaded or replaced.
+~erroneusWaveformSync = {
+    var changed;
+    changed = false;
+    if(~erroneusWaveforms.isNil, { ~erroneusWaveforms = Array.fill(4, { nil }); });
+    if(~erroneusSamplePaths.notNil, {
+        4.do({ |track|
+            var path, key, entry;
+            path = ~erroneusSamplePaths[track];
+            key = if(path.notNil and: { ~erroneusSampleStatus[track].beginsWith("Sample:") }, {
+                [~erroneusSampleSession, ~erroneusSampleGeneration[track], path]
+            }, { nil });
+            entry = ~erroneusWaveforms[track];
+            if(entry.notNil and: { entry[\key] != key }, {
+                ~erroneusWaveforms[track] = nil;
+                entry = nil;
+                changed = true;
+            });
+            if(entry.isNil and: { key.notNil }, {
+                entry = ~erroneusWaveformAnalyze.value(path, nil, { |finished|
+                    // Ignore results for a sample that has since changed.
+                    var current;
+                    current = ~erroneusWaveforms;
+                    if(current.notNil and: { current[track].notNil } and: {
+                        current[track][\key] == key
+                    }, {
+                        finished.keysValuesDo({ |k, v| current[track][k] = v; });
+                        ~erroneusWaveformChanged.value(track);
+                    });
+                });
+                entry[\key] = key;
+                ~erroneusWaveforms[track] = entry;
+                changed = true;
+            });
+        });
+    });
+    changed
+};
+
+// A GUI installs ~erroneusWaveformRefresh.value(track) to redraw.
+~erroneusWaveformChanged = { |track|
+    if(~erroneusWaveformRefresh.notNil, {
+        { ~erroneusWaveformRefresh.value(track); }.defer;
+    });
+};
+
+"erroneus-waveform loaded (library only; open erroneus-sample-gui.scd for the window)".postln;
+)
