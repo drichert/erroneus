@@ -32,6 +32,16 @@ jobs:
             echo "SuperCollider reported an error"
             exit 1
           fi
+      - name: Test waveform analysis and onset detection
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 60s xvfb-run -a sclang -D tests/waveform.scd 2>&1 | tee /tmp/erroneus-sc-waveform.log
+          grep -q "ERRONEUS_WAVEFORM_TEST_OK" /tmp/erroneus-sc-waveform.log
+          if grep -q "ERROR:" /tmp/erroneus-sc-waveform.log; then
+            echo "SuperCollider waveform test reported an error"
+            exit 1
+          fi
       - name: Smoke-test Qt slider GUI with virtual display
         shell: bash
         run: |

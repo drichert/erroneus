@@ -17,7 +17,7 @@ The instrument favors unexpected results that can be discovered, captured, and d
 3. Wait for `Erroneus v0.6 running` in the post window.
 4. Evaluate any of the control examples at the end of the file.
 5. For live slider testing, open `erroneus-gui.scd` in the SuperCollider IDE and evaluate the parenthesized block after the four tracks are running. The GUI opens automatically.
-6. For audio files, evaluate `erroneus-sample-gui.scd` to open the four-track sample manager.
+6. For audio files, evaluate `erroneus-sample-gui.scd` (it loads `erroneus-waveform.scd` itself) to open the four-track sample manager with waveform displays.
 7. Stop using `~erroneusStop.value;`.
 
 No audio files required: each track has its own simple built-in source. You can switch a track to live stereo input with `~erroneusTracks[3].set(\sourceMode, 1);`.
@@ -119,6 +119,8 @@ Modulation of other modulators, freeze, input selection, and clock sync are outs
 ## Sample loading, stereo channels and native-rate stems (v0.6 experiment)
 
 Open `erroneus-sample-gui.scd` after starting the engine. Each track has **Load file**, **Use sample**, **Use capture**, and **Unload** controls.
+
+`erroneus-waveform.scd` is a library with no window of its own; the sample GUI loads it. Loaded samples are drawn as waveforms with detected onsets as orange vertical lines; the spans between lines are regions. Click a region to select it, **ctrl-click** to add or remove regions (non-adjacent selections are fine), **shift-click** to extend from the last clicked region. The **Onset sens.** slider re-runs detection (and clears the selection); **Select all** and **Clear** act on the whole track. **Zoom** is horizontal only: the mouse wheel zooms around the cursor, shift-wheel or right-drag (or alt-drag) pans, and the **+**, **-**, **Fit** and **Sel** buttons zoom in, out, to the whole file, and to the selected regions. A scrollbar under each waveform shows where the visible range sits in the file: drag the bar to scroll, drag its ends to zoom. Files longer than 30 seconds open on their first 30 seconds; **Fit** shows the whole file. Selected spans are available to other code as `~erroneusWaveformSelectedSpans.value(track)`, a list of `[startFrame, endFrame]` pairs. Selection does not yet change playback.
 
 - WAV/AIFF files load **in full, without truncation**. Mono files use one buffer for both output channels (dual mono). Stereo files load separate left/right mono buffers so both direct playback and granulation retain the source's stereo information. Files with more than two channels use the first two.
 - Erroneus uses a configurable **768 MiB default sample-memory budget**, counting all active, loading and retiring buffers. Set `~erroneusSampleMemoryBudgetMiB = 1024;` before starting (or change it while running) to raise the limit. A file that would exceed the budget is rejected, not partially loaded. A 48 kHz, 5-minute stereo file consumes about 110 MiB; four consume about 440 MiB before replacement headroom. Audio buffer contents are 32-bit floats regardless of original file bit depth.

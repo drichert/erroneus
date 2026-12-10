@@ -81,6 +81,7 @@ The preferred incremental route is a native desktop shell/controller (C++ with Q
 - [ ] Exercise audio-recording and live-input paths end-to-end on the Latitude
 - [x] Add split-channel stereo file granulation (pending listening/CPU validation)
 - [ ] Expand the independent live capture history to stereo (deferred, not part of the current stereo-file work)
+- [x] Add waveform display, onset detection and multi-region selection for loaded samples (`erroneus-waveform.scd`; selection does not yet drive playback)
 - [ ] Add click-free sample switching, stereo-to-mono downmix and sample normalization
 - [x] Add a first-pass GUI panel for listening to parameter sweeps (not a production GUI)
 - [x] Introduce four per-track modulators with source/target/rate/depth routing
@@ -145,6 +146,8 @@ pulse; it does **not** wrap at the 64-beat rhythmic grid. The bundled
 mode and triggers one shared clock reset to start their read cursors in
 the same processing block. This is a common launch/reset for loaded
 stems, not beat quantization of arbitrary future track switching.
+
+**Waveform and onsets.** `erroneus-waveform.scd` analyzes each loaded file in `sclang` with `SoundFile` (chunked on AppClock; no server involvement) into a four-level min/max peak pyramid of the mono mix (32, 256, 2048 and 16384 frames per bin; drawing picks the coarsest level with at least one bin per pixel, and zooming past 32 frames per pixel reads the visible raw samples from disk and caches them) and a log-energy flux curve (dB rise per 512-frame hop). Onsets are local maxima of that curve above an adaptive threshold (local mean + k × deviation, k set by the sensitivity slider), at least 60 ms apart; positions are hop-resolution (~12 ms at 44.1 kHz) and fall on the hop containing the attack. This is an energy detector: it handles percussive material well and will miss soft or pitched, overlapping attacks. Regions are the spans between `0`, the onsets and the file length; the selection is a set of region indices, exposed as frame spans. Analysis is keyed by session, load generation and path, so replaced or unloaded samples discard their entry and late results are ignored.
 
 **Limitations:** in-RAM audio only (no disk streaming), no crossfaded
 source changes, no normalization, no persistent file references, no

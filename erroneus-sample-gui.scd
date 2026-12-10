@@ -2,12 +2,202 @@
 // Start erroneus-v0.scd first, then evaluate this file in SuperCollider IDE.
 // Requires no quarks. SoundFile/Buffer decoding supports WAV and AIFF.
 //
+// Each loaded sample is drawn as a waveform with detected onsets as vertical
+// lines. The spans between lines are regions: click selects one, ctrl-click
+// toggles, shift-click extends a range. The sensitivity slider re-runs onset
+// picking. Analysis lives in erroneus-waveform.scd, loaded automatically.
+//
 // Four tracks retain independent mono capture histories. Selecting Sample
 // reads the complete mono/stereo file; Capture returns to the original ring
 // buffer. The file buffers are freed only after the Synth switches.
 
 (
+// Load the analysis module from the same folder if it isn't loaded yet.
+if(~erroneusWaveformSync.isNil and: { thisProcess.nowExecutingPath.notNil }, {
+    thisProcess.interpreter.executeFile(
+        thisProcess.nowExecutingPath.dirname +/+ "erroneus-waveform.scd"
+    );
+});
+
+~erroneusWaveformColors = (
+    background: Color.new255(24, 26, 30),
+    wave: Color.new255(110, 190, 230),
+    onset: Color.new255(240, 170, 60),
+    selected: Color.new255(240, 170, 60, 70),
+    text: Color.new255(170, 175, 185)
+);
+
+~erroneusWaveformSummary = { |entry|
+    var spans, seconds, rate;
+    if(entry.isNil or: { entry[\status] != \ready }, { "" }, {
+        rate = entry[\sampleRate];
+        spans = entry[\selected].collect({ |i| ~erroneusWaveformRegion.value(entry, i) });
+        seconds = spans.sum({ |span| span[1] - span[0] }) / rate;
+        (entry[\onsets].size.asString ++ " onsets, "
+            ++ entry[\selected].size.asString ++ " of "
+            ++ ~erroneusWaveformRegionCount.value(entry).asString
+            ++ " regions selected (" ++ seconds.round(0.01).asString ++ " s)   view "
+            ++ (entry[\viewStart] / rate).round(0.01).asString ++ "-"
+            ++ ((entry[\viewStart] + entry[\viewFrames]) / rate).round(0.01).asString ++ " s")
+    })
+};
+
+// Screen x <-> frame, for the current zoom.
+~erroneusWaveformFrameAt = { |entry, view, x|
+    entry[\viewStart] + ((x / view.bounds.width) * entry[\viewFrames])
+};
+
+~erroneusWaveformDraw = { |track, view|
+    var entry, w, h, mid, colors, b, frames, vs, vf, cols;
+    colors = ~erroneusWaveformColors;
+    w = view.bounds.width;
+    h = view.bounds.height;
+    mid = h / 2;
+    entry = if(~erroneusWaveforms.notNil, { ~erroneusWaveforms[track] }, { nil });
+    Pen.color = colors[\background];
+    Pen.fillRect(Rect(0, 0, w, h));
+    if(entry.isNil or: { entry[\status] != \ready }, {
+        Pen.color = colors[\text];
+        Pen.stringAtPoint(
+            case
+            { entry.isNil } { "No sample loaded (live capture)" }
+            { entry[\status] == \failed } { "Could not read waveform" }
+            { "Analyzing..." },
+            Point(8, 6)
+        );
+    }, {
+        frames = entry[\frames];
+        vs = entry[\viewStart];
+        vf = entry[\viewFrames];
+        b = ~erroneusWaveformBoundaries.value(entry);
+        // Selected regions first, so the waveform and lines draw over them.
+        Pen.color = colors[\selected];
+        entry[\selected].do({ |i|
+            var x0, x1;
+            x0 = ((b[i] - vs) / vf) * w;
+            x1 = ((b[i + 1] - vs) / vf) * w;
+            if((x1 > 0) and: { x0 < w }, {
+                x0 = x0.max(0);
+                x1 = x1.min(w);
+                Pen.fillRect(Rect(x0, 0, (x1 - x0).max(1), h));
+            });
+        });
+        Pen.color = colors[\wave];
+        cols = ~erroneusWaveformColumns.value(entry, w.asInteger);
+        cols.do({ |col, x|
+            // Always draw at least a 1 px line so silence shows a center line.
+            Pen.line(
+                Point(x + 0.5, mid - (col[1].clip(-1, 1) * mid * 0.95) - 0.5),
+                Point(x + 0.5, mid - (col[0].clip(-1, 1) * mid * 0.95) + 0.5)
+            );
+        });
+        Pen.stroke;
+        Pen.color = colors[\onset];
+        entry[\onsets].do({ |frame|
+            var x;
+            x = (((frame - vs) / vf) * w).round + 0.5;
+            if((x >= 0) and: { x <= w }, { Pen.line(Point(x, 0), Point(x, h)); });
+        });
+        Pen.stroke;
+        Pen.color = colors[\text];
+        Pen.font = Font.default.copy.size_(10);
+        Pen.stringAtPoint(~erroneusWaveformSummary.value(entry), Point(6, 3));
+    });
+};
+
+~erroneusWaveformReady = { |track|
+    var entry;
+    entry = if(~erroneusWaveforms.notNil, { ~erroneusWaveforms[track] }, { nil });
+    if(entry.notNil and: { entry[\status] == \ready }, { entry }, { nil })
+};
+
+~erroneusWaveformMouse = { |track, view, x, mods|
+    var entry, frame, index, mode;
+    entry = ~erroneusWaveformReady.value(track);
+    if(entry.notNil, {
+        frame = ~erroneusWaveformFrameAt.value(entry, view, x).clip(0, entry[\frames] - 1);
+        index = ~erroneusWaveformRegionAt.value(entry, frame);
+        // Qt mouse events carry Qt's modifier bits, which Integer.isCtrl
+        // (legacy Cocoa bits) does not recognize. Accept either encoding.
+        mode = case
+            { (mods & QKeyModifiers.control) != 0 or: { mods.isCtrl or: { mods.isCmd } } } { \toggle }
+            { (mods & QKeyModifiers.shift) != 0 or: { mods.isShift } } { \extend }
+            { \replace };
+        ~erroneusWaveformSelect.value(entry, index, mode);
+        ~erroneusWaveformRefresh.value(track);
+    });
+};
+
+// Wheel zooms around the cursor; shift-wheel or horizontal wheel pans.
+~erroneusWaveformWheel = { |track, view, x, mods, xDelta, yDelta|
+    var entry, shift;
+    entry = ~erroneusWaveformReady.value(track);
+    if(entry.notNil, {
+        shift = ((mods & QKeyModifiers.shift) != 0) or: { mods.isShift };
+        if(shift or: { xDelta != 0 }, {
+            ~erroneusWaveformPan.value(
+                entry,
+                (if(xDelta != 0, { xDelta }, { yDelta }).sign.neg) * entry[\viewFrames] * 0.1
+            );
+        }, {
+            if(yDelta != 0, {
+                ~erroneusWaveformZoom.value(
+                    entry,
+                    if(yDelta > 0, { 1.25 }, { 0.8 }),
+                    ~erroneusWaveformFrameAt.value(entry, view, x)
+                );
+            });
+        });
+        ~erroneusWaveformRefresh.value(track);
+    });
+};
+
+// Right-button (or alt-left) drag pans.
+~erroneusWaveformDragStart = { |track, x|
+    var entry;
+    entry = ~erroneusWaveformReady.value(track);
+    if(entry.notNil, { ~erroneusWaveformDrag = [track, x, entry[\viewStart]]; });
+};
+
+~erroneusWaveformDragMove = { |track, view, x|
+    var entry, drag;
+    drag = ~erroneusWaveformDrag;
+    entry = ~erroneusWaveformReady.value(track);
+    if(drag.notNil and: { drag[0] == track } and: { entry.notNil }, {
+        entry[\viewStart] = drag[2] - ((x - drag[1]) / view.bounds.width * entry[\viewFrames]);
+        ~erroneusWaveformViewClamp.value(entry);
+        ~erroneusWaveformRefresh.value(track);
+    });
+};
+
+~erroneusWaveformRefresh = { |track|
+    var entry;
+    if(~erroneusWaveformViews.notNil, {
+        ~erroneusWaveformViews[track].refresh;
+        ~erroneusWaveformSliders[track].enabled_(
+            ~erroneusWaveforms[track].notNil and: { ~erroneusWaveforms[track][\status] == \ready }
+        );
+        if(~erroneusWaveforms[track].notNil, {
+            ~erroneusWaveformSliders[track].value_(~erroneusWaveforms[track][\sensitivity]);
+        });
+        // lo_/hi_ set the handle without firing the action.
+        entry = ~erroneusWaveformReady.value(track);
+        ~erroneusWaveformScrolls[track].enabled_(entry.notNil);
+        if(entry.notNil, {
+            ~erroneusWaveformScrolls[track].lo_(entry[\viewStart] / entry[\frames]);
+            ~erroneusWaveformScrolls[track].hi_((entry[\viewStart] + entry[\viewFrames]) / entry[\frames]);
+        }, {
+            ~erroneusWaveformScrolls[track].lo_(0);
+            ~erroneusWaveformScrolls[track].hi_(1);
+        });
+    });
+};
+
 ~erroneusSampleRefresh = {
+    if(~erroneusWaveformSync.notNil and: { ~erroneusWaveformViews.notNil }, {
+        ~erroneusWaveformSync.value;
+        4.do({ |t| ~erroneusWaveformRefresh.value(t); });
+    });
     if(~erroneusSampleLabels.notNil, {
         ~erroneusSampleLabels.do({ |label, index|
             var status, mode, indicator;
@@ -29,6 +219,9 @@
 
 ~erroneusOpenSampleGUI = {
     var window, heading, note, labels, makeRow;
+    if(~erroneusWaveformSync.isNil, {
+        "Could not find erroneus-waveform.scd next to this file; save the document and evaluate it, or evaluate erroneus-waveform.scd first.".warn;
+    }, {
     if(~erroneusTracks.isNil or: { ~erroneusTracks.size != 4 }, {
         "Start erroneus-v0.scd and wait for all four tracks.".warn;
     }, {
@@ -37,7 +230,7 @@
         }, {
             window = Window(
                 "Erroneus | Sample & Capture",
-                Rect(100, 100, 960, 480)
+                Rect(20, 20, 960, 704)
             );
             ~erroneusSampleWindow = window;
             heading = StaticText(window, Rect(18, 12, 900, 27));
@@ -47,11 +240,14 @@
             labels = Array.newClear(4);
             ~erroneusSamplePlaybackMenus = Array.newClear(4);
             ~erroneusSampleBeatMenus = Array.newClear(4);
+            ~erroneusWaveformViews = Array.newClear(4);
+            ~erroneusWaveformSliders = Array.newClear(4);
+            ~erroneusWaveformScrolls = Array.newClear(4);
             makeRow = { |index|
                 var y, trackLabel, loadButton, sampleButton;
                 var captureButton, unloadButton, statusLabel, playbackMenu, beatMenu;
 
-                y = 54 + (index * 78);
+                y = 54 + (index * 140);
                 trackLabel = StaticText(window, Rect(18, y, 70, 24));
                 trackLabel.string_("Track " ++ (index + 1));
 
@@ -95,25 +291,125 @@
                 beatMenu.action_({
                     ~erroneusSetSamplePlayback.value(index, playbackMenu.value, ~erroneusLoopBeats[beatMenu.value]);
                 });
+
+                StaticText(window, Rect(385, y + 34, 80, 25)).string_("Onset sens.");
+                ~erroneusWaveformSliders[index] = Slider(window, Rect(462, y + 37, 130, 18))
+                    .value_(0.5)
+                    .enabled_(false)
+                    .action_({ |slider|
+                        var entry = ~erroneusWaveforms[index];
+                        if(entry.notNil and: { entry[\status] == \ready }, {
+                            entry[\sensitivity] = slider.value;
+                            ~erroneusWaveformRecompute.value(entry);
+                            ~erroneusWaveformRefresh.value(index);
+                        });
+                    });
+                Button(window, Rect(602, y + 34, 80, 25))
+                    .states_([["Select all"]])
+                    .action_({
+                        var entry = ~erroneusWaveforms[index];
+                        if(entry.notNil and: { entry[\status] == \ready }, {
+                            ~erroneusWaveformSelectAll.value(entry);
+                            ~erroneusWaveformRefresh.value(index);
+                        });
+                    });
+                Button(window, Rect(688, y + 34, 70, 25))
+                    .states_([["Clear"]])
+                    .action_({
+                        var entry = ~erroneusWaveforms[index];
+                        if(entry.notNil, {
+                            ~erroneusWaveformClearSelection.value(entry);
+                            ~erroneusWaveformRefresh.value(index);
+                        });
+                    });
+                Button(window, Rect(764, y + 34, 36, 25))
+                    .states_([["+"]])
+                    .action_({
+                        var entry = ~erroneusWaveformReady.value(index);
+                        if(entry.notNil, {
+                            ~erroneusWaveformZoom.value(entry, 2, entry[\viewStart] + (entry[\viewFrames] / 2));
+                            ~erroneusWaveformRefresh.value(index);
+                        });
+                    });
+                Button(window, Rect(804, y + 34, 36, 25))
+                    .states_([["-"]])
+                    .action_({
+                        var entry = ~erroneusWaveformReady.value(index);
+                        if(entry.notNil, {
+                            ~erroneusWaveformZoom.value(entry, 0.5, entry[\viewStart] + (entry[\viewFrames] / 2));
+                            ~erroneusWaveformRefresh.value(index);
+                        });
+                    });
+                Button(window, Rect(844, y + 34, 44, 25))
+                    .states_([["Fit"]])
+                    .action_({
+                        var entry = ~erroneusWaveformReady.value(index);
+                        if(entry.notNil, {
+                            ~erroneusWaveformViewReset.value(entry);
+                            ~erroneusWaveformRefresh.value(index);
+                        });
+                    });
+                Button(window, Rect(892, y + 34, 50, 25))
+                    .states_([["Sel"]])
+                    .toolTip_("Zoom to selected regions")
+                    .action_({
+                        var entry = ~erroneusWaveformReady.value(index);
+                        if(entry.notNil, {
+                            ~erroneusWaveformZoomToSelection.value(entry);
+                            ~erroneusWaveformRefresh.value(index);
+                        });
+                    });
+
+                ~erroneusWaveformViews[index] = UserView(window, Rect(18, y + 64, 924, 56))
+                    .drawFunc_({ |view| ~erroneusWaveformDraw.value(index, view); })
+                    .mouseDownAction_({ |view, x, y, mods, button|
+                        if((button == 1) or: { (mods & QKeyModifiers.alt) != 0 }, {
+                            ~erroneusWaveformDragStart.value(index, x);
+                        }, {
+                            ~erroneusWaveformDrag = nil;
+                            ~erroneusWaveformMouse.value(index, view, x, mods);
+                        });
+                    })
+                    .mouseMoveAction_({ |view, x, y, mods|
+                        ~erroneusWaveformDragMove.value(index, view, x);
+                    })
+                    .mouseUpAction_({ ~erroneusWaveformDrag = nil; })
+                    .mouseWheelAction_({ |view, x, y, mods, xDelta, yDelta|
+                        ~erroneusWaveformWheel.value(index, view, x, mods, xDelta, yDelta);
+                    });
+
+                // Scrollbar: drag the bar to scroll, its ends to zoom.
+                ~erroneusWaveformScrolls[index] = RangeSlider(window, Rect(18, y + 122, 924, 12))
+                    .enabled_(false)
+                    .action_({ |bar|
+                        var entry = ~erroneusWaveformReady.value(index);
+                        if(entry.notNil, {
+                            entry[\viewStart] = bar.lo * entry[\frames];
+                            entry[\viewFrames] = (bar.hi - bar.lo) * entry[\frames];
+                            ~erroneusWaveformViewClamp.value(entry);
+                            ~erroneusWaveformViews[index].refresh;
+                        });
+                    });
             };
             4.do({ |index| makeRow.value(index); });
             ~erroneusSampleLabels = labels;
 
-            Button(window, Rect(18, 369, 120, 28))
+            Button(window, Rect(18, 624, 120, 28))
                 .states_([["Click off"], ["Click on"]])
                 .action_({ |button| ~erroneusSetMetronome.value(button.value * 0.07); });
-            Button(window, Rect(150, 369, 120, 28))
+            Button(window, Rect(150, 624, 120, 28))
                 .states_([["Reset clock"]])
                 .action_({ ~erroneusResetClock.value; });
-            Button(window, Rect(282, 369, 180, 28))
+            Button(window, Rect(282, 624, 180, 28))
                 .states_([["Launch loaded stems"]])
                 .action_({ ~erroneusLaunchStems.value; });
-            note = StaticText(window, Rect(18, 405, 918, 64));
+            note = StaticText(window, Rect(480, 606, 460, 94));
             note.string_(
                 "Load complete WAV/AIFF files (mono/stereo); no silent truncation.\n"
                 ++ "Stem: native pitch, full-file loop, shared downbeat/reset and transport pause.\n"
                 ++ "Launch loaded stems aligns every loaded track. Capture stays mono (8 sec). "
-                ++ "Sample memory budget: " ++ ~erroneusSampleMemoryBudgetMiB.asString ++ " MiB."
+                ++ "Sample memory budget: " ++ ~erroneusSampleMemoryBudgetMiB.asString ++ " MiB.\n"
+                ++ "Waveform: click selects, ctrl-click toggles, shift-click extends. Wheel zooms, shift-wheel or right-drag pans."
             );
 
             window.onClose_({
@@ -121,10 +417,14 @@
                 ~erroneusSampleLabels = nil;
                 ~erroneusSamplePlaybackMenus = nil;
                 ~erroneusSampleBeatMenus = nil;
+                ~erroneusWaveformViews = nil;
+                ~erroneusWaveformSliders = nil;
+                ~erroneusWaveformScrolls = nil;
             });
             ~erroneusSampleRefresh.value;
             window.front;
         });
+    });
     });
 };
 

@@ -5,6 +5,7 @@
 thisProcess.interpreter.executeFile("erroneus-v0.scd");
 ~erroneusModGuiCompileOnly = true;
 thisProcess.interpreter.executeFile("erroneus-mod-gui.scd");
+thisProcess.interpreter.executeFile("erroneus-waveform.scd");
 ~erroneusSampleGuiCompileOnly = true;
 thisProcess.interpreter.executeFile("erroneus-sample-gui.scd");
 ~erroneusGuiCompileOnly = true;
@@ -123,6 +124,49 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusSamplePlaybackMenus[0].items.size != 4, {
                 Error("Expected Free, Sync, Retrigger and Stem playback choices").throw;
             });
+            // Waveform view: inject a ready analysis (file analysis has its own
+            // test) and drive the real mouse handler.
+            ~erroneusWaveforms = Array.fill(4, { nil });
+            ~erroneusWaveforms[0] = (
+                status: \ready, frames: 40000, sampleRate: 40000, channels: 1,
+                levels: ~erroneusWaveformBuildLevels.value(
+                    FloatArray.fill(1250, -0.5), FloatArray.fill(1250, 0.5)
+                ),
+                viewStart: 0, viewFrames: 40000, path: "x", hopFrames: 512, novelty: FloatArray.fill(79, 0),
+                sensitivity: 0.5, onsets: [10000, 20000, 30000],
+                selected: Array.new, key: [0, 0, "x"]
+            );
+            ~erroneusWaveformRefresh.value(0);
+            ~erroneusWaveformViews[0].refresh;
+            ~erroneusWaveformMouse.value(0, ~erroneusWaveformViews[0], 100, 0);
+            if(~erroneusWaveforms[0][\selected] != [0], { Error("Plain click must select region 0").throw; });
+            // Wheel zooms in at the cursor; the click maps through the zoom.
+            ~erroneusWaveformWheel.value(0, ~erroneusWaveformViews[0], 462, 0, 0, 120);
+            if(~erroneusWaveforms[0][\viewFrames] >= 40000, { Error("Wheel did not zoom in").throw; });
+            ~erroneusWaveformViews[0].refresh;
+            ~erroneusWaveformRefresh.value(0);
+            if(~erroneusWaveformScrolls[0].hi >= 1.0, { Error("Scrollbar must reflect the zoomed view").throw; });
+            // Dragging the scrollbar moves the view.
+            ~erroneusWaveformScrolls[0].lo_(0.5).hi_(0.75);
+            ~erroneusWaveformScrolls[0].action.value(~erroneusWaveformScrolls[0]);
+            if((~erroneusWaveforms[0][\viewStart] - 20000).abs > 1, { Error("Scrollbar did not scroll the view").throw; });
+            ~erroneusWaveformViewReset.value(~erroneusWaveforms[0]);
+            ~erroneusWaveformRefresh.value(0);
+            ~erroneusWaveformMouse.value(0, ~erroneusWaveformViews[0], 600, QKeyModifiers.control);
+            if(~erroneusWaveforms[0][\selected] != [0, 2], {
+                Error("Ctrl-click must add a second, non-adjacent region").throw;
+            });
+            ~erroneusWaveformMouse.value(0, ~erroneusWaveformViews[0], 900, QKeyModifiers.shift);
+            if(~erroneusWaveforms[0][\selected] != [2, 3], {
+                Error("Shift-click must extend from the last clicked region").throw;
+            });
+            if(~erroneusWaveformSelectedSpans.value(0) != [[20000, 30000], [30000, 40000]], {
+                Error("Selected spans must be frame ranges").throw;
+            });
+            ~erroneusWaveformMouse.value(0, ~erroneusWaveformViews[0], 100, 0);
+            if(~erroneusWaveforms[0][\selected] != [0], { Error("Plain click must replace selection").throw; });
+            ~erroneusWaveformSelectAll.value(~erroneusWaveforms[0]);
+            if(~erroneusWaveforms[0][\selected].size != 4, { Error("Select all failed").throw; });
             "ERRONEUS_SAMPLE_GUI_SMOKE_OK".postln;
             ~erroneusSampleWindow.close;
             "ERRONEUS_MOD_GUI_SMOKE_OK".postln;
