@@ -138,7 +138,7 @@
 
 ~erroneusMakeTrackDef = {
     SynthDef(\erroneusTrack, {
-        |out = 0, buf = 0, sampleBuf = 0, sampleRightBuf = 0, sampleMode = 0, clockPhaseBus = 0, clockDivision = 0,
+        |out = 0, buf = 0, sampleBuf = 0, sampleRightBuf = 0, sampleMode = 0, startOffset = 0, clockPhaseBus = 0, clockDivision = 0,
          samplePlayback = 0, sampleBeats = 4,
          voice = 0, sourceMode = 0, inputGain = 0.25,
          amp = 0.13, grainMix = 0.8, density = 15,
@@ -275,14 +275,16 @@
             (clockSignals[2] + T2A.ar(
                 (Changed.kr(activeBuf) + Changed.kr(samplePlayback)).clip(0, 1)
             )).clip(0, 1),
-            BufRateScale.kr(activeBuf) * clockSignals[3], 0, sampleFrames
+            BufRateScale.kr(activeBuf) * clockSignals[3], 0, sampleFrames,
+            startOffset.clip(0, 1) * sampleFrames
         );
         // Every supported loop length divides the shared 64-beat phase.
         // Sync resamples to fill the loop; retrigger keeps native pitch/speed.
         loopPhase = (clockSignals[4] / sampleBeats.clip(1, 64)).frac;
         loopTrigger = ((HPZ1.ar(loopPhase) < -0.1) + clockSignals[2]).clip(0, 1) * clockSignals[3];
         syncedFrame = loopPhase * sampleFrames;
-        retriggerFrame = Sweep.ar(loopTrigger, SampleRate.ir * BufRateScale.kr(activeBuf) * clockSignals[3]);
+        retriggerFrame = (startOffset.clip(0, 1) * sampleFrames)
+            + Sweep.ar(loopTrigger, SampleRate.ir * BufRateScale.kr(activeBuf) * clockSignals[3]);
         retriggerGate = SetResetFF.ar(loopTrigger,
             (T2A.ar((Changed.kr(samplePlayback) + Changed.kr(sampleBeats) + Changed.kr(activeBuf) + Changed.kr(sampleOn)).clip(0, 1))
                 + (clockSignals[2] * (1 - clockSignals[3]))).clip(0, 1) * (1 - loopTrigger));
