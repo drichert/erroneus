@@ -36,10 +36,36 @@
     values
 };
 
+// Onset snap: with ~erroneusSnapOnsets[t] on and a ready waveform, Position
+// (grains) and startOffset (stem/retrigger playback start) land on the nearest
+// onset. The slider keeps the raw value; the synth gets the snapped one.
+~erroneusSnapOnsets = Array.fill(4, false);
+~erroneusSnappedFraction = { |trackIndex, fraction|
+    var entry, onsets;
+    entry = if(~erroneusWaveforms.notNil, { ~erroneusWaveforms[trackIndex] });
+    if(~erroneusSnapOnsets[trackIndex] and: { entry.notNil and: { entry[\status] == \ready } }, {
+        onsets = [0] ++ entry[\onsets];
+        (onsets.minItem({ |f| (f - (fraction * entry[\frames])).abs }) / entry[\frames])
+    }, { fraction })
+};
+~erroneusApplySnap = { |trackIndex|
+    var raw, snapped;
+    if(~erroneusTracks.notNil and: { ~erroneusTracks.size > trackIndex }, {
+        raw = ~erroneusMainValues[trackIndex][\position];
+        snapped = ~erroneusSnappedFraction.value(trackIndex, raw);
+        ~erroneusTracks[trackIndex].set(\position, snapped,
+            \startOffset, if(~erroneusSnapOnsets[trackIndex], snapped, 0));
+    });
+};
+
 ~erroneusMainSet = { |trackIndex, key, value|
     if(~erroneusTracks.notNil and: { ~erroneusTracks.size > trackIndex }, {
         ~erroneusMainValues[trackIndex][key] = value;
-        ~erroneusTracks[trackIndex].set(key, value);
+        if(key == \position, {
+            ~erroneusApplySnap.value(trackIndex);
+        }, {
+            ~erroneusTracks[trackIndex].set(key, value);
+        });
     });
 };
 

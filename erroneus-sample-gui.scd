@@ -293,7 +293,7 @@ if(~erroneusWaveformSync.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 });
 
                 StaticText(window, Rect(385, y + 34, 80, 25)).string_("Onset sens.");
-                ~erroneusWaveformSliders[index] = Slider(window, Rect(462, y + 37, 130, 18))
+                ~erroneusWaveformSliders[index] = Slider(window, Rect(462, y + 37, 70, 18))
                     .value_(0.5)
                     .enabled_(false)
                     .action_({ |slider|
@@ -301,8 +301,18 @@ if(~erroneusWaveformSync.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                         if(entry.notNil and: { entry[\status] == \ready }, {
                             entry[\sensitivity] = slider.value;
                             ~erroneusWaveformRecompute.value(entry);
+                            if(~erroneusApplySnap.notNil, { ~erroneusApplySnap.value(index); });
                             ~erroneusWaveformRefresh.value(index);
                         });
+                    });
+                Button(window, Rect(536, y + 34, 64, 25))
+                    .states_([["Snap off"], ["Snap on"]])
+                    .value_(if(~erroneusSnapOnsets.notNil, { ~erroneusSnapOnsets[index].binaryValue }, 0))
+                    .toolTip_("Snap Position and playback start to the nearest onset")
+                    .action_({ |button|
+                        if(~erroneusSnapOnsets.isNil, { ~erroneusSnapOnsets = Array.fill(4, false); });
+                        ~erroneusSnapOnsets[index] = button.value == 1;
+                        if(~erroneusApplySnap.notNil, { ~erroneusApplySnap.value(index); });
                     });
                 Button(window, Rect(602, y + 34, 80, 25))
                     .states_([["Select all"]])
