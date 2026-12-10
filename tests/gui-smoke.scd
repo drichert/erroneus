@@ -9,6 +9,8 @@ thisProcess.interpreter.executeFile("erroneus-mod-gui.scd");
 thisProcess.interpreter.executeFile("erroneus-sample-gui.scd");
 ~erroneusGuiCompileOnly = true;
 thisProcess.interpreter.executeFile("erroneus-gui.scd");
+~erroneusMainGuiCompileOnly = true;
+thisProcess.interpreter.executeFile("erroneus-main-gui.scd");
 if(~erroneusOpenGUI.isNil, {
     "ERRONEUS_GUI_SMOKE_FAILED: loader".postln;
     1.exit;
@@ -53,6 +55,39 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusClockRunning != 0, { Error("Pause GUI did not stop clock").throw; });
             ~erroneusGuiTransportButton.valueAction_(0);
             if(~erroneusClockRunning != 1, { Error("Resume GUI did not start clock").throw; });
+            ~erroneusOpenMainGUI.value;
+            if(~erroneusMainWindow.isNil, { Error("Main GUI did not create a window").throw; });
+            if(~erroneusMainRows.size != 4 or: { ~erroneusMainRows[3].size != 16 }, {
+                Error("Main GUI needs four columns of 16 sliders").throw;
+            });
+            if(~erroneusMainGrainSyncMenus[1].value != 3 or: { ~erroneusMainRows[1][3][1].enabled }, {
+                Error("Main GUI synced track must show sixteenths and disable density").throw;
+            });
+            if(~erroneusMainRows[0][3][1].enabled.not, {
+                Error("Main GUI free track must keep density enabled").throw;
+            });
+            ~erroneusMainRows[2][6][1].valueAction_(0.5);
+            if((~erroneusMainValues[2][\position] - 0.5).abs > 0.001, {
+                Error("Main GUI slider did not update its own track").throw;
+            });
+            if((~erroneusMainValues[0][\position] - 0.35).abs > 0.001, {
+                Error("Main GUI slider leaked into another track").throw;
+            });
+            ~erroneusMainTempoBox.valueAction_(101);
+            if(~erroneusBPM != 101, { Error("Main GUI tempo failed").throw; });
+            ~erroneusMainTempoSlider.valueAction_(0.5);
+            if((~erroneusBPM - 165).abs > 0.2, { Error("Tempo slider did not set BPM").throw; });
+            ~erroneusSetTempo.value(80);
+            if((~erroneusMainTempoSlider.value - ~erroneusMainTempoSpec.unmap(80)).abs > 0.001, {
+                Error("Tempo slider did not follow engine BPM").throw;
+            });
+            ~erroneusMainValues[0][\grainMix] = 0.05;
+            ~erroneusResetPanelState.value;
+            if(~erroneusMainValues[0][\grainMix] != 0.8, {
+                Error("Main GUI retained stale state on new session").throw;
+            });
+            "ERRONEUS_MAIN_GUI_SMOKE_OK".postln;
+            ~erroneusMainWindow.close;
             ~erroneusOpenModGUI.value;
             if(~erroneusModWindow.isNil, {
                 Error("Modulation GUI did not create a window").throw;

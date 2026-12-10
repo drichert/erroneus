@@ -25,6 +25,7 @@ jobs:
           grep -q "ERRONEUS_CLOCK_COMPILE_OK" /tmp/erroneus-sc-compile.log
           grep -q "ERRONEUS_CLOCK_REFERENCE_OK" /tmp/erroneus-sc-compile.log
           grep -q "ERRONEUS_GUI_COMPILE_OK" /tmp/erroneus-sc-compile.log
+          grep -q "ERRONEUS_MAIN_GUI_COMPILE_OK" /tmp/erroneus-sc-compile.log
           grep -q "ERRONEUS_MOD_COMPILE_OK" /tmp/erroneus-sc-compile.log
           grep -q "ERRONEUS_SAMPLE_COMPILE_OK" /tmp/erroneus-sc-compile.log
           if grep -q "ERROR:" /tmp/erroneus-sc-compile.log; then
@@ -37,6 +38,7 @@ jobs:
           set -o pipefail
           timeout 30s xvfb-run -a sclang -D tests/gui-smoke.scd 2>&1 | tee /tmp/erroneus-sc-gui.log
           grep -q "ERRONEUS_GUI_SMOKE_OK" /tmp/erroneus-sc-gui.log
+          grep -q "ERRONEUS_MAIN_GUI_SMOKE_OK" /tmp/erroneus-sc-gui.log
           grep -q "ERRONEUS_MOD_GUI_SMOKE_OK" /tmp/erroneus-sc-gui.log
           grep -q "ERRONEUS_SAMPLE_GUI_SMOKE_OK" /tmp/erroneus-sc-gui.log
           if grep -q "ERROR:" /tmp/erroneus-sc-gui.log; then
