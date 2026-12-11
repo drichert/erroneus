@@ -82,7 +82,7 @@ This roadmap supersedes the original linear hardware-controller milestones. Erro
 - [ ] Verify CI compilation, GUI smoke checks and offline sequence renders.
 - [ ] Validate four aligned stereo stems, native playback, clocked retriggering, tempo changes, pause/reset, region sequencing, modulation and granulation on the Latitude 7300 (#12, #13, #17).
 - [ ] Record sample rate, block/device buffer size, source lengths, average/peak CPU, xruns and audible artifacts for representative and stress cases. Compare with the historical 23–30% peak readings without treating them as controlled benchmarks.
-- [ ] Verify stereo separation, buffer replacement/unload, and original stem balance; evaluate optional normalization versus preserving relative levels.
+- [ ] Verify stereo separation and buffer replacement/unload. Per-file peak normalization (#30) is currently unconditional: it keeps left/right balance within a file but discards the relative levels of aligned stems. Make it optional (or session-wide) so stem balance can be preserved; treat this as a likely blocking regression for the stem workflow.
 - Exit: repeatable hardware baseline and identified blocking regressions, not merely a successful compile.
 
 ### P1 — Modular track engines and canonical state
@@ -245,4 +245,4 @@ The CI check compiles the actual SynthDef with `.asBytes`, which catches languag
 
 Playback lives in the track SynthDef and is off by default (`seqOn = 0` leaves all existing paths untouched). Two fixed-size buffers carry the sequence: ascending hit times in beats (row 0 is a silent sentinel at -1), and 8 floats per hit (start/end fraction, tail beats, amp, pitch ratio, slot length, region flag). The synth advances its own sequence position from the increments of the shared 64-beat phase, so any sequence length loops cleanly and follows pause, tempo and reset. A hit latches its row, then plays the region at its own rate for min(region, slot), or region + tail when a tail is set; the granular layer scans from the same region start. A later hit retriggers the voice (monophonic per track). Requires a loaded sample (sample mode). `tests/sequence-render.scd` renders the synth offline with scsynth and checks timing, rests, loop, tail and roll decay.
 
-Limits for now: at most 1023 hits per sequence (extra roll hits are dropped); retriggering a still-sounding hit has no crossfade; the sequence window and on/off control are implemented in #29.
+Limits for now: at most 1023 hits per sequence (extra roll hits are dropped); retriggering a still-sounding hit has no crossfade.

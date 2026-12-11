@@ -2,7 +2,7 @@
 
 An open-source experimental performance instrument written in SuperCollider. Erroneus is built for granular transformation, rhythmic manipulation, sample/stem playback, sample mangling, modulation, and productive musical accidents.
 
-**Status:** v0.6 stereo sample/stem experiment (pending CI and hardware listening). The earlier engine baseline was accepted after local audio, capture, sample and modulation checks on the Latitude 7300 (approximately 23% reported peak server CPU); reported peak rose toward 30% during subsequent clock experiments. The clock and new stereo transport still require hardware validation.
+**Status:** sample/stem instrument prototype with stereo stems, a shared clock, modulation, waveform/onset analysis and a per-track step sequencer; live hardware input has been removed (#31). Hardware listening and profiling are pending (see the roadmap in `ARCHITECTURE.md`). The earlier engine baseline was accepted after local audio, capture, sample and modulation checks on the Latitude 7300 (approximately 23% reported peak server CPU); reported peak rose toward 30% during subsequent clock experiments. The clock and new stereo transport still require hardware validation.
 
 ## Design direction
 
@@ -110,7 +110,8 @@ Open `erroneus-sample-gui.scd` after starting the engine. Each track has **Load 
 - `BufRd` uses floating-point frame positions and is limited to **16,777,216 frames per file** in this implementation (about 5 minutes 50 seconds at 48 kHz). Larger files are explicitly rejected, not silently clipped. Disk streaming / segmented long-file playback is future work.
 - Loading is asynchronous. Stereo channel buffers are installed together after both complete. A superseded load cannot replace the latest file; retired buffers are released only after server synchronization.
 - Selecting Sample lets direct playback and grain processing use the file; selecting Capture restores the preserved eight-second **mono** ring buffer. Writing into capture is paused while a sample plays and resumes on return when freeze is off. Feedback still downmixes to mono for capture.
-- Source replacement and mode changes are not crossfaded or quantized yet, so clicks remain possible. No persistence, sample normalization or disk streaming yet.
+- Source replacement and mode changes are not crossfaded or quantized yet, so clicks remain possible. No persistence or disk streaming yet.
+- Loaded files are peak-normalized with one joint gain per file, which preserves left/right balance within a file but not the relative levels of separate stems. This is not yet optional.
 
 **Stem mode** plays the entire file at its original pitch and speed, with the same server-side downbeat across all tracks. It loops at the original file length rather than at the clock's 64-beat cycle. Pause holds its playhead, resume continues, and Reset clock returns all stems to frame zero. Importantly, different-length stem files will eventually drift apart after their respective loop boundaries; use aligned, equal-length exports for full-track remixes.
 
