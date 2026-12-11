@@ -175,7 +175,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 { |amp| ~erroneusGuiSet.value(\amp, amp); }
             ));
             ~erroneusGuiMeters = [
-                ~erroneusStereoMeter.value(window, 88, 174, 190, "Peak dBFS"),
+                ~erroneusStereoMeter.value(window, 84, 174, 190, "Peak dBFS"),
                 ~erroneusStereoMeter.value(window, 38, 425, 175, "Master dBFS")
             ];
             ~erroneusSubscribeMeters.value(\track, { |index, peaks|

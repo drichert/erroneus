@@ -66,7 +66,7 @@ No audio files required: each track has its own simple built-in source.
 
 The optional `erroneus-gui.scd` opens a simple track-selectable control panel, no extra dependencies. It contains the selected track’s vertical level fader and stereo meters, master stereo meters, 14 sound-shaping sliders with current numeric values, plus reset track and SILENCE ALL buttons. Both panels load `erroneus-meter-gui.scd` from the same folder (evaluate that file first if the IDE cannot resolve the panel’s path).
 
-Meters display measured post-fader stereo sample peaks, and the master meters display peaks after the master limiter, on a -60 to 0 dBFS scale. The fader uses a dB scale with silence at the bottom and unity at the top.
+Meters display measured post-fader stereo sample peaks, and the master meters display peaks after the master limiter, on a -60 to 0 dBFS scale with numeric left/right peak readings. The fader uses a dB scale with silence at the bottom and unity at the top.
 
 Choose a track with the top-left menu. Drag sliders and listen to whether changes feel smooth, stepped, or abrupt. The panel keeps separate parameter values for each track when you switch, but it **does not poll the server** for commands changed elsewhere, so it should be the sole control surface during a fluidity test.
 

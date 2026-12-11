@@ -39,7 +39,7 @@
     [0, -6, -12, -24, -36, -48, -60].do({ |db|
         var labelY = y + ((0 - db) / 60 * (height - 1)) - 8;
         StaticText(window, Rect(x + 40, labelY, 40, 16))
-            .font_(Font.default.copy.size_(10))
+            .font_(Font.default.copy.size_(9))
             .string_(db.asString);
     });
     readouts = 2.collect({ |channel|
