@@ -37,7 +37,6 @@
 ~erroneusMainSpecs = [
     // key, label, min, max, warp, initial
     [\amp,       "Level",        0.0,     0.25, \lin, 0.115],
-    [\inputGain, "Input gain x", 0.0,      2.0, \lin, 0.25],
     [\grainMix,  "Grain mix",    0.0,     1.0,  \lin, 0.8],
     [\density,   "Grains / sec", 0.0,    40.0,  \lin, 15.0],
     [\grainDur,  "Grain length", 0.018,   1.3,  \exp, 0.22],
@@ -62,7 +61,6 @@
     values[\density] = [12.0, 16.0, 10.0, 19.0][trackIndex];
     values[\pitch] = [1.0, 0.5, 1.5, -0.75][trackIndex];
     values[\freeze] = 0;
-    values[\sourceMode] = 0;
     values
 };
 
@@ -117,7 +115,7 @@
             synced = division > 0;
             ~erroneusMainGrainSyncMenus[t].value_(~erroneusClockDivisions.indexOf(division));
             // Row 3 is Grains / sec; the clock owns grain rate while synced.
-            ~erroneusMainRows[t][3][1].enabled_(synced.not);
+            ~erroneusMainRows[t][2][1].enabled_(synced.not);
             ~erroneusMainGrainSyncStatus[t].string_(if(synced, { "clock sets grain rate" }, { "density sets grain rate" }));
         });
     });
@@ -137,7 +135,6 @@
                 row[2].string_(value.round(0.001).asString);
             });
             ~erroneusMainFreezeButtons[t].value_(trackValues[\freeze].asInteger);
-            ~erroneusMainSourceButtons[t].value_(trackValues[\sourceMode].asInteger);
         });
         ~erroneusMainRefreshGrainSync.value;
     });
@@ -166,7 +163,7 @@
 
             window = Window(
                 "Erroneus | Main",
-                Rect(60, 45, left * 2 + (colW * 4) + (colGap * 3), rowsTop + (rowH * 16) + 62)
+                Rect(60, 45, left * 2 + (colW * 4) + (colGap * 3), rowsTop + (rowH * 15) + 62)
             );
             ~erroneusMainWindow = window;
 
@@ -215,7 +212,6 @@
 
             ~erroneusMainRows = Array.fill(4, { List.new });
             ~erroneusMainFreezeButtons = Array.newClear(4);
-            ~erroneusMainSourceButtons = Array.newClear(4);
             ~erroneusMainGrainSyncMenus = Array.newClear(4);
             ~erroneusMainGrainSyncStatus = Array.newClear(4);
 
@@ -230,9 +226,6 @@
                 ~erroneusMainFreezeButtons[t] = Button(window, Rect(x, topH + 30, 132, 24))
                     .states_([["Capture: ON"], ["Capture: FROZEN"]])
                     .action_({ |button| ~erroneusMainSet.value(t, \freeze, button.value); });
-                ~erroneusMainSourceButtons[t] = Button(window, Rect(x + 136, topH + 30, 136, 24))
-                    .states_([["Source: Synth"], ["Source: Input"]])
-                    .action_({ |button| ~erroneusMainSet.value(t, \sourceMode, button.value); });
 
                 syncMenu = PopUpMenu(window, Rect(x, topH + 60, 132, 24));
                 syncMenu.items_(["Free (Dust)", "1/4 - quarter", "1/8 - eighth", "1/16 - sixteenth", "1/32", "1/64"]);
@@ -277,10 +270,10 @@
                 });
             });
 
-            StaticText(window, Rect(left, rowsTop + (rowH * 16) + 8, window.bounds.width - (left * 2), 46))
+            StaticText(window, Rect(left, rowsTop + (rowH * 15) + 8, window.bounds.width - (left * 2), 46))
                 .string_(
-                    "Input capture Position = delay behind write head; sample/synth = buffer location. "
-                    ++ "Scan Hz 0 holds that position; Freeze holds the capture reference.\n"
+                    "Position = absolute location in the loaded file / capture buffer. "
+                    ++ "Scan Hz 0 holds that position; Freeze holds the capture buffer.\n"
                     ++ "SILENCE ALL mutes every track; values here reflect panel changes only."
                 );
 
@@ -293,7 +286,6 @@
                 ~erroneusMainGrainSyncMenus = nil;
                 ~erroneusMainGrainSyncStatus = nil;
                 ~erroneusMainFreezeButtons = nil;
-                ~erroneusMainSourceButtons = nil;
             });
             ~erroneusMainRefresh.value;
             ~erroneusMainRefreshTransport.value;

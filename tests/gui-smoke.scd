@@ -27,26 +27,23 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusGuiWindow.isNil, {
                 Error("GUI did not create a window").throw;
             });
-            if(~erroneusGuiRows.size != 16, {
-                Error("Expected 16 slider rows including input gain").throw;
-            });
-            if(~erroneusGuiMakeDefaults.value(0)[\inputGain] != 0.25, {
-                Error("Input gain must default to 0.25").throw;
+            if(~erroneusGuiRows.size != 15, {
+                Error("Expected 15 slider rows").throw;
             });
             if(~erroneusGuiMakeDefaults.value(0)[\scanHz] != 0, {
-                Error("Scan must default to 0 for stationary input-capture lookback").throw;
+                Error("Scan must default to 0 for a stationary position").throw;
             });
             if(~erroneusGuiGrainSyncMenu.items.size != 6, {
                 Error("Expected free plus five grain sync choices").throw;
             });
             ~erroneusGuiSelectedTrack = 1;
             ~erroneusGuiRefresh.value;
-            if(~erroneusGuiGrainSyncMenu.value != 3 or: { ~erroneusGuiRows[3][1].enabled }, {
+            if(~erroneusGuiGrainSyncMenu.value != 3 or: { ~erroneusGuiRows[2][1].enabled }, {
                 Error("Synced track must show sixteenths and disable density").throw;
             });
             ~erroneusGuiSelectedTrack = 0;
             ~erroneusGuiRefresh.value;
-            if(~erroneusGuiGrainSyncMenu.value != 0 or: { ~erroneusGuiRows[3][1].enabled.not }, {
+            if(~erroneusGuiGrainSyncMenu.value != 0 or: { ~erroneusGuiRows[2][1].enabled.not }, {
                 Error("Free track must restore density slider").throw;
             });
             ~erroneusGuiTempoBox.valueAction_(137.5);
@@ -60,16 +57,16 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusClockRunning != 1, { Error("Resume GUI did not start clock").throw; });
             ~erroneusOpenMainGUI.value;
             if(~erroneusMainWindow.isNil, { Error("Main GUI did not create a window").throw; });
-            if(~erroneusMainRows.size != 4 or: { ~erroneusMainRows[3].size != 16 }, {
-                Error("Main GUI needs four columns of 16 sliders").throw;
+            if(~erroneusMainRows.size != 4 or: { ~erroneusMainRows[3].size != 15 }, {
+                Error("Main GUI needs four columns of 15 sliders").throw;
             });
-            if(~erroneusMainGrainSyncMenus[1].value != 3 or: { ~erroneusMainRows[1][3][1].enabled }, {
+            if(~erroneusMainGrainSyncMenus[1].value != 3 or: { ~erroneusMainRows[1][2][1].enabled }, {
                 Error("Main GUI synced track must show sixteenths and disable density").throw;
             });
-            if(~erroneusMainRows[0][3][1].enabled.not, {
+            if(~erroneusMainRows[0][2][1].enabled.not, {
                 Error("Main GUI free track must keep density enabled").throw;
             });
-            ~erroneusMainRows[2][6][1].valueAction_(0.5);
+            ~erroneusMainRows[2][5][1].valueAction_(0.5);
             if((~erroneusMainValues[2][\position] - 0.5).abs > 0.001, {
                 Error("Main GUI slider did not update its own track").throw;
             });

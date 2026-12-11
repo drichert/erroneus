@@ -7,7 +7,6 @@
 ~erroneusGuiSpecs = [
     // key, label, min, max, warp, initial
     [\amp,       "Level",        0.0,     0.25, \lin, 0.115],
-    [\inputGain, "Input gain x", 0.0,      2.0, \lin, 0.25],
     [\grainMix,  "Grain mix",    0.0,     1.0,  \lin, 0.8],
     [\density,   "Grains / sec", 0.0,    40.0,  \lin, 15.0],
     [\grainDur,  "Grain length", 0.018,   1.3,  \exp, 0.22],
@@ -32,7 +31,6 @@
     values[\density] = [12.0, 16.0, 10.0, 19.0][trackIndex];
     values[\pitch] = [1.0, 0.5, 1.5, -0.75][trackIndex];
     values[\freeze] = 0;
-    values[\sourceMode] = 0;
     values
 };
 
@@ -58,7 +56,7 @@
         division = ~erroneusTrackDivisions[~erroneusGuiSelectedTrack];
         synced = division > 0;
         ~erroneusGuiGrainSyncMenu.value_(~erroneusClockDivisions.indexOf(division));
-        ~erroneusGuiRows[3][1].enabled_(synced.not);
+        ~erroneusGuiRows[2][1].enabled_(synced.not);
         ~erroneusGuiGrainSyncStatus.string_(if(synced, { "Density bypassed: clock controls grain rate" }, { "Density controls random grain rate" }));
     });
 };
@@ -76,12 +74,11 @@
         row[2].string_(value.round(0.001).asString);
     });
     ~erroneusGuiFreezeButton.value_(trackValues[\freeze].asInteger);
-    ~erroneusGuiSourceButton.value_(trackValues[\sourceMode].asInteger);
     ~erroneusGuiRefreshGrainSync.value;
 };
 
 ~erroneusOpenGUI = {
-    var window, trackSelector, freezeButton, sourceButton, resetButton;
+    var window, trackSelector, freezeButton, resetButton;
     var silenceButton, title, footer, rows, rowFactory, syncMenu, syncStatus;
     var tempoBox, transportButton;
 
@@ -131,15 +128,6 @@
             ]);
             freezeButton.action_({ |button|
                 ~erroneusGuiSet.value(\freeze, button.value);
-            });
-
-            sourceButton = Button(window, Rect(378, 77, 152, 24));
-            sourceButton.states_([
-                ["Source: Synth"],
-                ["Source: Input"]
-            ]);
-            sourceButton.action_({ |button|
-                ~erroneusGuiSet.value(\sourceMode, button.value);
             });
 
             resetButton = Button(window, Rect(540, 77, 112, 24));
@@ -200,14 +188,13 @@
 
             footer = StaticText(window, Rect(18, 661, 755, 61));
             footer.string_(
-                "Input capture Position = delay behind write head; sample/synth = buffer location.\n"
-                ++ "Scan Hz 0 holds that position; Freeze holds the capture reference.\n"
+                "Position = absolute location in the loaded file / capture buffer.\n"
+                ++ "Scan Hz 0 holds that position; Freeze holds the capture buffer.\n"
                 ++ "SILENCE ALL mutes every track; values here reflect panel changes only."
             );
 
             ~erroneusGuiRows = rows;
             ~erroneusGuiFreezeButton = freezeButton;
-            ~erroneusGuiSourceButton = sourceButton;
 
             trackSelector.action_({ |widget|
                 ~erroneusGuiSelectedTrack = widget.value;
@@ -221,7 +208,6 @@
                 ~erroneusGuiGrainSyncMenu = nil;
                 ~erroneusGuiGrainSyncStatus = nil;
                 ~erroneusGuiFreezeButton = nil;
-                ~erroneusGuiSourceButton = nil;
             });
             ~erroneusGuiRefresh.value;
             ~erroneusGuiRefreshTransport.value;
