@@ -31,6 +31,8 @@ internal source      |                             v
 
 Each of the four tracks is a separate instance of the same SynthDef, with its own capture buffer. The track output limiter follows the smoothed Level control (0–1, default 0.25). Tracks and metronome write to a shared private stereo mix bus; a master Synth at the tail of the group limits the summed output at 0.95 with 4 ms of additional lookahead latency. `RecordBuf` and `GrainBuf` use the same buffer by design. This is a delayed buffer-history feedback system, not a zero-delay audio cycle.
 
+The track and master SynthDefs report measured stereo peaks at 15 Hz through a shared OSC subscription when mixer panels are visible. Reports identify the source node and are disabled when the last panel closes. The meters are post-fader and post-limiter, respectively.
+
 ## Emerging design principles
 
 - Keep tempo synchronization optional: stable pulse, independently modulated timelines, and fully free-running behavior must coexist.

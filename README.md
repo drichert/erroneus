@@ -60,11 +60,13 @@ No audio files required: each track has its own simple built-in source.
 
 ## Main panel (all four tracks)
 
-`erroneus-main-gui.scd` opens a consolidated panel: one column per track (grain sync, reset, and all 15 sliders), with master BPM/transport and SILENCE ALL on top. The **Samples...** and **Modulation...** buttons open the existing sample and modulation dialogs. It keeps its own state, so it can run alongside or instead of `erroneus-gui.scd`.
+`erroneus-main-gui.scd` opens a consolidated panel: one column per track (grain sync, reset, a vertical level fader with stereo meters, and 14 sound-shaping sliders), plus master stereo meters, with master BPM/transport and SILENCE ALL on top. The **Samples...** and **Modulation...** buttons open the existing sample and modulation dialogs. It keeps its own state, so it can run alongside or instead of `erroneus-gui.scd`.
 
 ## Slider testing panel
 
-The optional `erroneus-gui.scd` opens a simple track-selectable control panel, no extra dependencies. It contains 15 continuously adjustable sliders with current numeric values, plus reset track and SILENCE ALL buttons.
+The optional `erroneus-gui.scd` opens a simple track-selectable control panel, no extra dependencies. It contains the selected track’s vertical level fader and stereo meters, master stereo meters, 14 sound-shaping sliders with current numeric values, plus reset track and SILENCE ALL buttons. Both panels load `erroneus-meter-gui.scd` from the same folder (evaluate that file first if the IDE cannot resolve the panel’s path).
+
+Meters display measured post-fader stereo sample peaks, and the master meters display peaks after the master limiter, on a -60 to 0 dBFS scale. The fader uses a dB scale with silence at the bottom and unity at the top.
 
 Choose a track with the top-left menu. Drag sliders and listen to whether changes feel smooth, stepped, or abrupt. The panel keeps separate parameter values for each track when you switch, but it **does not poll the server** for commands changed elsewhere, so it should be the sole control surface during a fluidity test.
 

@@ -33,6 +33,17 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusMainSpecs[0][3] != 1 or: { ~erroneusMainMakeDefaults.value(0)[\amp] != 0.25 }, {
                 Error("Main track level must match the single-track panel").throw;
             });
+            if(~erroneusGuiRows[0][1].orientation != \vertical, {
+                Error("Level fader must be vertical").throw;
+            });
+            ~erroneusGuiRows[0][1].valueAction_(0.8);
+            if((~erroneusGuiValues[0][\amp] - (-12).dbamp).abs > 0.002, {
+                Error("Fader must map position to dB-scaled gain").throw;
+            });
+            ~erroneusGuiRows[0][1].valueAction_(0);
+            if(~erroneusGuiValues[0][\amp] != 0, { Error("Fader bottom must mute").throw; });
+            ~erroneusGuiRows[0][1].valueAction_(1);
+            if(~erroneusGuiValues[0][\amp] != 1, { Error("Fader top must reach unity").throw; });
             if(~erroneusGuiRows.size != 15, {
                 Error("Expected 15 slider rows").throw;
             });
@@ -63,6 +74,17 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusClockRunning != 1, { Error("Resume GUI did not start clock").throw; });
             ~erroneusOpenMainGUI.value;
             if(~erroneusMainWindow.isNil, { Error("Main GUI did not create a window").throw; });
+            ~erroneusPublishMeter.value(0, [(-12).dbamp, (-24).dbamp]);
+            ~erroneusPublishMeter.value(4, [(-6).dbamp, (-3).dbamp]);
+            if((~erroneusMainMeters[0][0].value - 0.8).abs > 0.01 or: {
+                (~erroneusMainMeters[0][1].value - 0.6).abs > 0.01
+            }, { Error("Stereo track meters must show distinct dBFS values").throw; });
+            if((~erroneusMainMeters[4][0].value - 0.9).abs > 0.01 or: {
+                (~erroneusGuiMeters[1][1].value - 0.95).abs > 0.01
+            }, { Error("Both panels must display master levels").throw; });
+            if((~erroneusGuiMeters[0][0].value - 0.8).abs > 0.01, {
+                Error("Selected-track meter must receive track data").throw;
+            });
             if(~erroneusMainRows.size != 4 or: { ~erroneusMainRows[3].size != 15 }, {
                 Error("Main GUI needs four columns of 15 sliders").throw;
             });
@@ -94,6 +116,9 @@ if(~erroneusOpenGUI.isNil, {
             });
             "ERRONEUS_MAIN_GUI_SMOKE_OK".postln;
             ~erroneusMainWindow.close;
+            if(~erroneusMeterClients.size != 1 or: { ~erroneusMeterReply.isNil }, {
+                Error("Closing main panel must retain the track panel subscription").throw;
+            });
             ~erroneusOpenModGUI.value;
             if(~erroneusModWindow.isNil, {
                 Error("Modulation GUI did not create a window").throw;
@@ -203,6 +228,9 @@ if(~erroneusOpenGUI.isNil, {
             ~erroneusModWindow.close;
             "ERRONEUS_GUI_SMOKE_OK".postln;
             ~erroneusGuiWindow.close;
+            if(~erroneusMeterClients.size != 0 or: { ~erroneusMeterReply.notNil }, {
+                Error("Meters must unsubscribe when the final panel closes").throw;
+            });
         }, { |error|
             error.reportError;
             "ERRONEUS_GUI_SMOKE_FAILED".postln;
