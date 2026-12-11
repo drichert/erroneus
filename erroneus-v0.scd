@@ -511,10 +511,11 @@
         outputSignal = FreeVerb2.ar(
             colored[0], colored[1], effectiveSpace, 0.72, 0.4
         );
-        trackLevel = Lag.kr(amp.clip(0, 1) * (1 - mute.clip(0, 1)), 0.02);
+        trackLevel = Lag.kr(amp.clip(0, 1), 0.02);
         outputSignal = Limiter.ar(LeakDC.ar(outputSignal * trackLevel), 0.7);
+        // Meter the post-fader signal even when the track is muted.
         ~erroneusMeterSignal.value(outputSignal, meterEnabled, voice);
-        Out.ar(out, outputSignal);
+        Out.ar(out, outputSignal * Lag.kr(1 - mute.clip(0, 1), 0.02));
     })
 };
 

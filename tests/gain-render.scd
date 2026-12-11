@@ -10,6 +10,11 @@ var fail = { |message| Error(message).throw };
 try({
     ~erroneusCompileOnly = true;
     thisProcess.interpreter.executeFile("erroneus-v0.scd");
+    // Capture the first track's actual meter tap on a separate stereo output
+    // in NRT, where OSC meter replies have no real-time client.
+    ~erroneusMeterSignal = { |signal, enabled, id|
+        if(id.isNumber.not, { Out.ar(2, signal * (id < 0.5)); });
+    };
 
     // A steady signal makes the gain comparisons independent of musical content.
     file = SoundFile.new.headerFormat_("WAV").sampleFormat_("float")
@@ -31,7 +36,7 @@ try({
     ];
     4.do({ |i|
         var args = [
-            \out, 20, \clockPhaseBus, 10, \buf, 3,
+            \out, 20, \clockPhaseBus, 10, \buf, 3, \voice, i,
             \sampleBuf, 0, \sampleRightBuf, 0, \sampleMode, 1,
             \grainMix, 0, \ringMix, 0, \drive, 0, \space, 0, \feedback, 0,
             \seqTimeBuf, 1, \seqParamBuf, 2
@@ -51,15 +56,19 @@ try({
     score = Score(events.asArray);
     score.writeOSCFile(scorePath);
     result = ("scsynth -N" + scorePath.quote + "_" + outPath.quote + rate
-        + "WAV float -i 2 -o 2 -m 131072 > /dev/null 2>&1").systemCmd;
+        + "WAV float -i 2 -o 4 -m 131072 > /dev/null 2>&1").systemCmd;
     if(result != 0, { fail.value("scsynth gain render failed: " ++ result) });
     file = SoundFile.openRead(outPath);
-    data = FloatArray.newClear(file.numFrames * 2);
+    data = FloatArray.newClear(file.numFrames * 4);
     file.readData(data);
     file.close;
 
-    peak = { |start, end|
-        data.copyRange((start * rate * 2).asInteger, (end * rate * 2).asInteger - 1).abs.maxItem
+    data = data.unlace(4);
+    peak = { |start, end, channel = 0|
+        var first = (start * rate).asInteger, last = (end * rate).asInteger - 1;
+        data[channel].copyRange(first, last).abs.maxItem.max(
+            data[channel + 1].copyRange(first, last).abs.maxItem
+        )
     };
     defaultPeak = peak.value(0.1, 0.4);
     unityPeak = peak.value(0.6, 0.9);
@@ -69,6 +78,9 @@ try({
     if((unityPeak / defaultPeak - 4).abs > 0.1, { fail.value("Unity level should be four times the default") });
     if(mixPeak < 0.8 or: { peak.value(0, 3) > 0.951 }, { fail.value("Master mix should limit overlapping tracks") });
     if(peak.value(1.7, 1.9) > 0.001, { fail.value("Track mute must silence the mix") });
+    if((peak.value(1.7, 1.9, 2) - unityPeak).abs > 0.005, {
+        fail.value("Muted track must retain its post-fader meter signal")
+    });
     if((peak.value(2.1, 2.4) - unityPeak).abs > 0.005, {
         fail.value("Unmuting one track must restore its previous level")
     });
