@@ -556,9 +556,19 @@
 // Both channels must finish reading before a new stereo source becomes
 // visible to the Synth. A stale request releases both newly read buffers.
 ~erroneusSampleCommit = {
-    |track, path, generation, session, left, right, bytes|
-    var old, oldRight, oldBytes;
+    |track, path, generation, session, left, right, bytes, peaks|
+    var old, oldRight, oldBytes, joint;
     if(~erroneusSampleLoadCurrent.value(track, generation, session), {
+        // Normalize the loaded audio. One joint gain keeps stereo balance:
+        // each channel is scaled so the louder one peaks at 1.0. The server
+        // runs b_gen in order, so it lands before the synth switches buffers.
+        if(peaks.notNil, {
+            joint = peaks.maxItem;
+            if(joint > 1e-4, {
+                if(peaks[0] > 1e-4, { left.normalize(peaks[0] / joint); });
+                if(right.notNil and: { peaks[1] > 1e-4 }, { right.normalize(peaks[1] / joint); });
+            });
+        });
         old = ~erroneusSampleBuffers[track];
         oldRight = ~erroneusSampleRightBuffers[track];
         oldBytes = ~erroneusSampleBytes[track];
@@ -587,7 +597,7 @@
 // Reserve memory before requesting asynchronous reads, including overlap
 // with other pending/retiring buffers. Mono uses one buffer, stereo uses two.
 ~erroneusLoadSample = { |track, path|
-    var soundFile, frames, channels, bytes, maxBytes, generation, session, filePath;
+    var soundFile, frames, channels, bytes, maxBytes, generation, session, filePath, peaks;
     if(~erroneusSampleValidTrack.value(track).not, {
         "Start Erroneus before loading samples; track must be 0-3.".warn;
     }, {
@@ -598,6 +608,19 @@
         }, {
             frames = soundFile.numFrames;
             channels = soundFile.numChannels.min(2);
+            // Per-channel peak (first two channels) for load-time normalization.
+            peaks = Array.fill(channels, 0);
+            {
+                var total = soundFile.numChannels, chunk = 65536, left = frames, data;
+                while({ left > 0 }, {
+                    var n = left.min(chunk);
+                    data = FloatArray.newClear(n * total);
+                    soundFile.readData(data);
+                    data = data.unlace(total);
+                    channels.do({ |c| peaks[c] = peaks[c].max(data[c].abs.maxItem); });
+                    left = left - n;
+                });
+            }.value;
             soundFile.close;
             bytes = frames * channels * 4;
             maxBytes = (~erroneusSampleMemoryBudgetMiB * 1024 * 1024).floor;
@@ -636,7 +659,7 @@
                                             action: { |right|
                                                 ~erroneusSampleCommit.value(
                                                     track, filePath, generation,
-                                                    session, left, right, bytes
+                                                    session, left, right, bytes, peaks
                                                 );
                                             }
                                         );
@@ -648,7 +671,7 @@
                                 }, {
                                     ~erroneusSampleCommit.value(
                                         track, filePath, generation,
-                                        session, left, nil, bytes
+                                        session, left, nil, bytes, peaks
                                     );
                                 });
                             }
@@ -725,6 +748,10 @@
     });
     ~erroneusClock = nil;
     ~erroneusMetronome = nil;
+    if(~erroneusSeqIdleBuffers.notNil, {
+        ~erroneusSeqIdleBuffers.do({ |pair| pair.do(_.free); });
+        ~erroneusSeqIdleBuffers = nil;
+    });
     if(~erroneusClockPhaseBus.notNil, {
         ~erroneusClockPhaseBus.free;
         ~erroneusClockPhaseBus = nil;
@@ -783,6 +810,13 @@
             ~erroneusBuffers = Array.fill(4, {
                 Buffer.alloc(s, (s.sampleRate * 8).asInteger, 1)
             });
+            // Idle sequencer tables. The synth reads seqTimeBuf/seqParamBuf even
+            // while seqOn = 0, and pointing them at live audio (the capture
+            // buffer) made every track roughly 9x more expensive. Zeroed tables
+            // are cheap; ~erroneusSeqPush swaps in real ones per track.
+            ~erroneusSeqIdleBuffers = Array.fill(4, {
+                [Buffer.alloc(s, 1024, 1), Buffer.alloc(s, 1024 * 8, 1)]
+            });
             s.sync;
 
             ~erroneusClockPhaseBus = Bus.audio(s, 5);
@@ -805,8 +839,8 @@
                     \pitch, [1, 0.5, 1.5, -0.75][i],
                     \amp, 0.115,
                     \bpm, ~erroneusBPM,
-                    \seqTimeBuf, ~erroneusBuffers[i].bufnum,
-                    \seqParamBuf, ~erroneusBuffers[i].bufnum
+                    \seqTimeBuf, ~erroneusSeqIdleBuffers[i][0].bufnum,
+                    \seqParamBuf, ~erroneusSeqIdleBuffers[i][1].bufnum
                 ])
             });
 
