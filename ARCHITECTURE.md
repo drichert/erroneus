@@ -29,7 +29,7 @@ internal source      |                             v
                           track out
 ```
 
-Each of the four tracks is a separate instance of the same SynthDef, with its own capture buffer. `RecordBuf` and `GrainBuf` use the same buffer by design. This is a delayed buffer-history feedback system, not a zero-delay audio cycle.
+Each of the four tracks is a separate instance of the same SynthDef, with its own capture buffer. The track output limiter follows the smoothed Level control (0–1, default 0.25). Tracks and metronome write to a shared private stereo mix bus; a master Synth at the tail of the group limits the summed output at 0.95 with 4 ms of additional lookahead latency. `RecordBuf` and `GrainBuf` use the same buffer by design. This is a delayed buffer-history feedback system, not a zero-delay audio cycle.
 
 ## Emerging design principles
 

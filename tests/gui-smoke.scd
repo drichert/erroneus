@@ -27,6 +27,12 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusGuiWindow.isNil, {
                 Error("GUI did not create a window").throw;
             });
+            if(~erroneusGuiSpecs[0][3] != 1 or: { ~erroneusGuiMakeDefaults.value(0)[\amp] != 0.25 }, {
+                Error("Track level must reach unity and default to 0.25").throw;
+            });
+            if(~erroneusMainSpecs[0][3] != 1 or: { ~erroneusMainMakeDefaults.value(0)[\amp] != 0.25 }, {
+                Error("Main track level must match the single-track panel").throw;
+            });
             if(~erroneusGuiRows.size != 15, {
                 Error("Expected 15 slider rows").throw;
             });

@@ -36,7 +36,7 @@
 
 ~erroneusMainSpecs = [
     // key, label, min, max, warp, initial
-    [\amp,       "Level",        0.0,     0.25, \lin, 0.115],
+    [\amp,       "Level",        0.0,     1.0, \lin, 0.25],
     [\grainMix,  "Grain mix",    0.0,     1.0,  \lin, 0.8],
     [\density,   "Grains / sec", 0.0,    40.0,  \lin, 15.0],
     [\grainDur,  "Grain length", 0.018,   1.3,  \exp, 0.22],
