@@ -111,7 +111,7 @@ Open `erroneus-sample-gui.scd` after starting the engine. Each track has **Load 
 - Loading is asynchronous. Stereo channel buffers are installed together after both complete. A superseded load cannot replace the latest file; retired buffers are released only after server synchronization.
 - Selecting Sample lets direct playback and grain processing use the file; selecting Capture restores the preserved eight-second **mono** ring buffer. Writing into capture is paused while a sample plays and resumes on return when freeze is off. Feedback still downmixes to mono for capture.
 - Source replacement and mode changes are not crossfaded or quantized yet, so clicks remain possible. No persistence or disk streaming yet.
-- Loaded files are peak-normalized with one joint gain per file, which preserves left/right balance within a file but not the relative levels of separate stems. This is not yet optional.
+- Files load at their recorded levels by default, preserving the mix between aligned stems. For individual samples, enable **Peak-normalize future loads** in the sample manager or call `~erroneusLoadSample.value(track, path, true)`. Normalization applies one gain across both channels on each new load. Reload a file to change its gain policy.
 
 **Stem mode** plays the entire file at its original pitch and speed, with the same server-side downbeat across all tracks. It loops at the original file length rather than at the clock's 64-beat cycle. Pause holds its playhead, resume continues, and Reset clock returns all stems to frame zero. Importantly, different-length stem files will eventually drift apart after their respective loop boundaries; use aligned, equal-length exports for full-track remixes.
 

@@ -229,7 +229,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
 };
 
 ~erroneusOpenSampleGUI = {
-    var window, heading, note, labels, makeRow;
+    var window, heading, note, labels, makeRow, normalizeLoads;
     if(~erroneusWaveformSync.isNil, {
         "Could not find erroneus-waveform.scd next to this file; save the document and evaluate it, or evaluate erroneus-waveform.scd first.".warn;
     }, {
@@ -244,9 +244,12 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 Rect(20, 20, 960, 704)
             );
             ~erroneusSampleWindow = window;
-            heading = StaticText(window, Rect(18, 12, 900, 27));
+            heading = StaticText(window, Rect(18, 12, 600, 27));
             heading.string_("ERRONEUS  |  SAMPLES AND TEST SOURCE");
             heading.font_(Font.default.boldVariant);
+
+            normalizeLoads = Button(window, Rect(700, 12, 245, 27))
+                .states_([["Load at original level"], ["Peak-normalize future loads"]]);
 
             labels = Array.newClear(4);
             ~erroneusSamplePlaybackMenus = Array.newClear(4);
@@ -266,7 +269,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 loadButton.states_([["Load file..."]]);
                 loadButton.action_({
                     Dialog.openPanel({ |selectedPath|
-                        ~erroneusLoadSample.value(index, selectedPath);
+                        ~erroneusLoadSample.value(index, selectedPath, normalizeLoads.value == 1);
                     });
                 });
 

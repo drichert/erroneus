@@ -546,8 +546,8 @@
         if(peaks.notNil, {
             joint = peaks.maxItem;
             if(joint > 1e-4, {
-                if(peaks[0] > 1e-4, { left.normalize(peaks[0] / joint); });
-                if(right.notNil and: { peaks[1] > 1e-4 }, { right.normalize(peaks[1] / joint); });
+                if(peaks[0] > 0, { left.normalize(peaks[0] / joint); });
+                if(right.notNil and: { peaks[1] > 0 }, { right.normalize(peaks[1] / joint); });
             });
         });
         old = ~erroneusSampleBuffers[track];
@@ -577,7 +577,7 @@
 // Load the *whole* file or reject it explicitly. Never silently truncate.
 // Reserve memory before requesting asynchronous reads, including overlap
 // with other pending/retiring buffers. Mono uses one buffer, stereo uses two.
-~erroneusLoadSample = { |track, path|
+~erroneusLoadSample = { |track, path, normalize = false|
     var soundFile, frames, channels, bytes, maxBytes, generation, session, filePath, peaks;
     if(~erroneusSampleValidTrack.value(track).not, {
         "Start Erroneus before loading samples; track must be 0-3.".warn;
@@ -590,9 +590,9 @@
             frames = soundFile.numFrames;
             channels = soundFile.numChannels.min(2);
             // Per-channel peak (first two channels) for load-time normalization.
-            peaks = Array.fill(channels, 0);
-            {
+            if(normalize, {
                 var total = soundFile.numChannels, chunk = 65536, left = frames, data;
+                peaks = Array.fill(channels, 0);
                 while({ left > 0 }, {
                     var n = left.min(chunk);
                     data = FloatArray.newClear(n * total);
@@ -601,7 +601,7 @@
                     channels.do({ |c| peaks[c] = peaks[c].max(data[c].abs.maxItem); });
                     left = left - n;
                 });
-            }.value;
+            });
             soundFile.close;
             bytes = frames * channels * 4;
             maxBytes = (~erroneusSampleMemoryBudgetMiB * 1024 * 1024).floor;

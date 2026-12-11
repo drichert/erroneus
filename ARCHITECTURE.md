@@ -79,10 +79,10 @@ This roadmap supersedes the original linear hardware-controller milestones. Erro
 
 ### P0 — Establish a current performance baseline
 
-- [ ] Verify CI compilation, GUI smoke checks and offline sequence renders.
+- [x] Verify CI compilation, GUI smoke checks and offline sequence renders ([baseline run on main](https://github.com/drichert/erroneus/actions/runs/48834579743)).
 - [ ] Validate four aligned stereo stems, native playback, clocked retriggering, tempo changes, pause/reset, region sequencing, modulation and granulation on the Latitude 7300 (#12, #13, #17).
 - [ ] Record sample rate, block/device buffer size, source lengths, average/peak CPU, xruns and audible artifacts for representative and stress cases. Compare with the historical 23–30% peak readings without treating them as controlled benchmarks.
-- [ ] Verify stereo separation and buffer replacement/unload. Per-file peak normalization (#30) is currently unconditional: it keeps left/right balance within a file but discards the relative levels of aligned stems. Make it optional (or session-wide) so stem balance can be preserved; treat this as a likely blocking regression for the stem workflow.
+- [ ] Verify stereo separation and buffer replacement/unload. Load aligned stems at their recorded levels (the default) and verify their relative balance. Check opt-in per-file peak normalization separately.
 - Exit: repeatable hardware baseline and identified blocking regressions, not merely a successful compile.
 
 ### P1 — Modular track engines and canonical state
