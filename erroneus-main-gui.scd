@@ -114,8 +114,8 @@
             division = ~erroneusTrackDivisions[t];
             synced = division > 0;
             ~erroneusMainGrainSyncMenus[t].value_(~erroneusClockDivisions.indexOf(division));
-            // Row 3 is Grains / sec; the clock owns grain rate while synced.
-            ~erroneusMainRows[t][2][1].enabled_(synced.not);
+            // The density row is disabled; the clock owns grain rate while synced.
+            ~erroneusMainRows[t].do({ |row| if(row[0] == \density, { row[1].enabled_(synced.not) }) });
             ~erroneusMainGrainSyncStatus[t].string_(if(synced, { "clock sets grain rate" }, { "density sets grain rate" }));
         });
     });

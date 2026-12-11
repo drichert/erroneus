@@ -56,7 +56,7 @@
         division = ~erroneusTrackDivisions[~erroneusGuiSelectedTrack];
         synced = division > 0;
         ~erroneusGuiGrainSyncMenu.value_(~erroneusClockDivisions.indexOf(division));
-        ~erroneusGuiRows[2][1].enabled_(synced.not);
+        ~erroneusGuiRows.do({ |row| if(row[0] == \density, { row[1].enabled_(synced.not) }) });
         ~erroneusGuiGrainSyncStatus.string_(if(synced, { "Density bypassed: clock controls grain rate" }, { "Density controls random grain rate" }));
     });
 };
