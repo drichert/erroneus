@@ -34,7 +34,7 @@ No audio files required: each track has its own simple built-in source.
 - Granular playback with position, scan speed, random drift, density, duration, and pitch.
 - An eight-mode per-track resonator bank, smooth distortion, and stereo reverb.
 - Filtered and bounded recirculation of processed audio into the recording buffer.
-- Capture freeze, independently of the read-head scan.
+- Capture freeze via the engine’s `freeze` parameter, independently of the read-head scan.
 - A usable self-generating sound source for testing without samples or external hardware.
 
 ### Key controls
@@ -60,11 +60,11 @@ No audio files required: each track has its own simple built-in source.
 
 ## Main panel (all four tracks)
 
-`erroneus-main-gui.scd` opens a consolidated panel: one column per track (capture freeze, grain sync, reset, and all 15 sliders), with master BPM/transport and SILENCE ALL on top. The **Samples...** and **Modulation...** buttons open the existing sample and modulation dialogs. It keeps its own state, so it can run alongside or instead of `erroneus-gui.scd`, which is unchanged.
+`erroneus-main-gui.scd` opens a consolidated panel: one column per track (grain sync, reset, and all 15 sliders), with master BPM/transport and SILENCE ALL on top. The **Samples...** and **Modulation...** buttons open the existing sample and modulation dialogs. It keeps its own state, so it can run alongside or instead of `erroneus-gui.scd`.
 
 ## Slider testing panel
 
-The optional `erroneus-gui.scd` opens a simple track-selectable control panel, no extra dependencies. It contains 15 continuously adjustable sliders with current numeric values, plus capture freeze, reset track, and SILENCE ALL buttons.
+The optional `erroneus-gui.scd` opens a simple track-selectable control panel, no extra dependencies. It contains 15 continuously adjustable sliders with current numeric values, plus reset track and SILENCE ALL buttons.
 
 Choose a track with the top-left menu. Drag sliders and listen to whether changes feel smooth, stepped, or abrupt. The panel keeps separate parameter values for each track when you switch, but it **does not poll the server** for commands changed elsewhere, so it should be the sole control surface during a fluidity test.
 
@@ -138,7 +138,7 @@ Use **Launch loaded stems** in the sample panel or evaluate:
 
 ### Position reference
 
-Position is an absolute fraction of the loaded file (or of the eight-second built-in-source capture buffer when no file is loaded). Scan and drift offset it; Scan Hz defaults to 0. Freeze stops writing to the capture buffer.
+Position is an absolute fraction of the loaded file (or of the eight-second built-in-source capture buffer when no file is loaded). Scan and drift offset it; Scan Hz defaults to 0. The engine’s `freeze` parameter stops writing to the capture buffer and remains available for internal-source experiments from the SuperCollider IDE.
 
 ### Performance input direction
 

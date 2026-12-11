@@ -60,7 +60,6 @@
     values[\root] = [55.0, 80.0, 135.0, 220.0][trackIndex];
     values[\density] = [12.0, 16.0, 10.0, 19.0][trackIndex];
     values[\pitch] = [1.0, 0.5, 1.5, -0.75][trackIndex];
-    values[\freeze] = 0;
     values
 };
 
@@ -134,7 +133,6 @@
                 row[1].value_(row[3].unmap(value).clip(0.0, 1.0));
                 row[2].string_(value.round(0.001).asString);
             });
-            ~erroneusMainFreezeButtons[t].value_(trackValues[\freeze].asInteger);
         });
         ~erroneusMainRefreshGrainSync.value;
     });
@@ -159,7 +157,7 @@
             left = 12;
             topH = 52;
             rowH = 26;
-            rowsTop = topH + 124;
+            rowsTop = topH + 94;
 
             window = Window(
                 "Erroneus | Main",
@@ -211,7 +209,6 @@
                 });
 
             ~erroneusMainRows = Array.fill(4, { List.new });
-            ~erroneusMainFreezeButtons = Array.newClear(4);
             ~erroneusMainGrainSyncMenus = Array.newClear(4);
             ~erroneusMainGrainSyncStatus = Array.newClear(4);
 
@@ -223,28 +220,25 @@
                 header.string_("TRACK " ++ (t + 1));
                 header.font_(Font.default.boldVariant);
 
-                ~erroneusMainFreezeButtons[t] = Button(window, Rect(x, topH + 30, 132, 24))
-                    .states_([["Capture: ON"], ["Capture: FROZEN"]])
-                    .action_({ |button| ~erroneusMainSet.value(t, \freeze, button.value); });
-
-                syncMenu = PopUpMenu(window, Rect(x, topH + 60, 132, 24));
+                syncMenu = PopUpMenu(window, Rect(x, topH + 30, 132, 24));
                 syncMenu.items_(["Free (Dust)", "1/4 - quarter", "1/8 - eighth", "1/16 - sixteenth", "1/32", "1/64"]);
                 syncMenu.action_({ |menu|
                     ~erroneusSetTrackDivision.value(t, ~erroneusClockDivisions[menu.value]);
                     ~erroneusMainRefreshGrainSync.value;
                 });
-                syncStatus = StaticText(window, Rect(x + 138, topH + 60, 134, 24));
+                syncStatus = StaticText(window, Rect(x + 138, topH + 30, 134, 24));
                 syncStatus.font_(Font.default.copy.size_(10));
                 ~erroneusMainGrainSyncMenus[t] = syncMenu;
                 ~erroneusMainGrainSyncStatus[t] = syncStatus;
 
-                Button(window, Rect(x, topH + 90, 132, 24))
+                Button(window, Rect(x, topH + 60, 132, 24))
                     .states_([["Reset track"]])
                     .action_({
                         ~erroneusMainValues[t] = ~erroneusMainMakeDefaults.value(t);
                         ~erroneusMainValues[t].keysValuesDo({ |key, value|
                             ~erroneusTracks[t].set(key, value);
                         });
+                        ~erroneusTracks[t].set(\freeze, 0);
                         ~erroneusSetTrackDivision.value(t, 0);
                         ~erroneusMainRefresh.value;
                     });
@@ -273,7 +267,7 @@
             StaticText(window, Rect(left, rowsTop + (rowH * 15) + 8, window.bounds.width - (left * 2), 46))
                 .string_(
                     "Position = absolute location in the loaded file / capture buffer. "
-                    ++ "Scan Hz 0 holds that position; Freeze holds the capture buffer.\n"
+                    ++ "Scan Hz 0 holds that position.\n"
                     ++ "SILENCE ALL mutes every track; values here reflect panel changes only."
                 );
 
@@ -285,7 +279,6 @@
                 ~erroneusMainTransportButton = nil;
                 ~erroneusMainGrainSyncMenus = nil;
                 ~erroneusMainGrainSyncStatus = nil;
-                ~erroneusMainFreezeButtons = nil;
             });
             ~erroneusMainRefresh.value;
             ~erroneusMainRefreshTransport.value;
