@@ -27,7 +27,7 @@
 
 // The left/right bars show post-fader audio peaks, with a shared dBFS scale.
 ~erroneusStereoMeter = { |window, x, y, height, heading|
-    var bars;
+    var bars, readouts;
     StaticText(window, Rect(x, y - 24, 94, 18)).string_(heading);
     bars = 2.collect({ |channel|
         LevelIndicator(window, Rect(x + (channel * 19), y, 16, height))
@@ -42,12 +42,20 @@
             .font_(Font.default.copy.size_(10))
             .string_(db.asString);
     });
-    StaticText(window, Rect(x + 3, y + height + 3, 15, 18)).string_("L");
-    StaticText(window, Rect(x + 22, y + height + 3, 15, 18)).string_("R");
-    bars
+    readouts = 2.collect({ |channel|
+        StaticText(window, Rect(x + (channel * 47), y + height + 3, 46, 18))
+            .font_(Font.default.copy.size_(10))
+            .string_(["L -inf", "R -inf"][channel])
+    });
+    (bars: bars, readouts: readouts)
 };
 
-~erroneusUpdateStereoMeter = { |bars, peaks|
-    2.do({ |channel| bars[channel].value_(~erroneusLevelPosition.value(peaks[channel])); });
+~erroneusUpdateStereoMeter = { |meter, peaks|
+    2.do({ |channel|
+        var amp = peaks[channel], label;
+        label = if(amp <= 0, { "-inf" }, { amp.ampdb.round(1).asInteger.asString });
+        meter[\bars][channel].value_(~erroneusLevelPosition.value(amp));
+        meter[\readouts][channel].string_(["L ", "R "][channel] ++ label);
+    });
 };
 )

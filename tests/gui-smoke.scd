@@ -20,7 +20,7 @@ if(~erroneusOpenGUI.isNil, {
 }, {
     ~erroneusTracks = [nil, nil, nil, nil];
     ~erroneusTrackDivisions = [0, 4, 0, 0];
-    AppClock.sched(0.1, Routine({
+    AppClock.sched(0.1, {
         var status = 0;
         try({
             ~erroneusOpenGUI.value;
@@ -76,17 +76,19 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusMainWindow.isNil, { Error("Main GUI did not create a window").throw; });
             ~erroneusPublishMeter.value(0, [(-12).dbamp, (-24).dbamp]);
             ~erroneusPublishMeter.value(4, [(-6).dbamp, (-3).dbamp]);
-            // Qt property updates are queued; let the event loop process them.
-            0.05.wait;
-            [~erroneusMainMeters[0].collect(_.value), ~erroneusMainMeters[4].collect(_.value)].postln;
-            if((~erroneusMainMeters[0][0].value - 0.8).abs > 0.01 or: {
-                (~erroneusMainMeters[0][1].value - 0.6).abs > 0.01
-            }, { Error("Stereo track meters must show distinct dBFS values").throw; });
-            if((~erroneusMainMeters[4][0].value - 0.9).abs > 0.01 or: {
-                (~erroneusGuiMeters[1][1].value - 0.95).abs > 0.01
+            // Qt 3.13 LevelIndicator's value getter is a dummy value.
+            // Check the numeric readouts driven by the same peak update.
+            if((~erroneusMainMeters[0][\readouts].collect(_.string)) != ["L -12", "R -24"], {
+                Error("Stereo track meters must show distinct dBFS values").throw;
+            });
+            if((~erroneusMainMeters[4][\readouts].collect(_.string)) != ["L -6", "R -3"] or: {
+                (~erroneusGuiMeters[1][\readouts].collect(_.string)) != ["L -6", "R -3"]
             }, { Error("Both panels must display master levels").throw; });
-            if((~erroneusGuiMeters[0][0].value - 0.8).abs > 0.01, {
+            if(~erroneusGuiMeters[0][\readouts][0].string != "L -12", {
                 Error("Selected-track meter must receive track data").throw;
+            });
+            if((~erroneusLevelPosition.value((-24).dbamp) - 0.6).abs > 0.001, {
+                Error("Meter bars must use dBFS scaling").throw;
             });
             if(~erroneusMainRows.size != 4 or: { ~erroneusMainRows[3].size != 15 }, {
                 Error("Main GUI needs four columns of 15 sliders").throw;
@@ -241,6 +243,6 @@ if(~erroneusOpenGUI.isNil, {
         });
         status.exit;
         nil;
-    }));
+    });
 });
 )
