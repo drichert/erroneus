@@ -1,0 +1,73 @@
+// Exercise the real track and master SynthDefs without an audio device.
+(
+var rate = 48000, dir = Platform.defaultTempDir;
+var srcPath = dir +/+ "erroneus-gain-src.wav";
+var scorePath = dir +/+ "erroneus-gain.osc";
+var outPath = dir +/+ "erroneus-gain.wav";
+var file, data, events, score, peak, defaultPeak, unityPeak, mixPeak, result;
+var fail = { |message| Error(message).throw };
+
+try({
+    ~erroneusCompileOnly = true;
+    thisProcess.interpreter.executeFile("erroneus-v0.scd");
+
+    // A steady signal makes the gain comparisons independent of musical content.
+    file = SoundFile.new.headerFormat_("WAV").sampleFormat_("float")
+        .numChannels_(1).sampleRate_(rate);
+    file.openWrite(srcPath);
+    file.writeData(FloatArray.fill(rate, { |i| sin(2pi * 440 * i / rate) * 0.5 }));
+    file.close;
+
+    events = List[
+        [0.0, [\d_recv, ~erroneusMakeClockDef.value.asBytes]],
+        [0.0, [\d_recv, ~erroneusMakeTrackDef.value.asBytes]],
+        [0.0, [\d_recv, ~erroneusMakeMasterDef.value.asBytes]],
+        [0.0, [\b_allocRead, 0, srcPath]],
+        [0.0, [\b_alloc, 1, 1024]],
+        [0.0, [\b_alloc, 2, 8192]],
+        [0.0, [\b_alloc, 3, rate]],
+        [0.0, [\g_new, 1]],
+        [0.0, [\s_new, \erroneusClock, 1000, 0, 1, \phaseBus, 10]]
+    ];
+    4.do({ |i|
+        var args = [
+            \out, 20, \clockPhaseBus, 10, \buf, 3,
+            \sampleBuf, 0, \sampleRightBuf, 0, \sampleMode, 1,
+            \grainMix, 0, \ringMix, 0, \drive, 0, \space, 0, \feedback, 0,
+            \seqTimeBuf, 1, \seqParamBuf, 2
+        ];
+        // Track 1 uses the SynthDef default; the other tracks start muted.
+        if(i > 0, { args = args ++ [\amp, 0] });
+        events.add([0.01, [\s_new, \erroneusTrack, 1001 + i, 1, 1] ++ args]);
+    });
+    events.add([0.01, [\s_new, \erroneusMaster, 1010, 1, 1, \mixBus, 20]]);
+    events.add([0.5, [\n_set, 1001, \amp, 1]]);
+    3.do({ |i| events.add([1.0, [\n_set, 1002 + i, \amp, 1]]) });
+    4.do({ |i| events.add([1.5, [\n_set, 1001 + i, \amp, 0]]) });
+    events.add([2.0, [\c_set, 0, 0]]);
+
+    score = Score(events.asArray);
+    score.writeOSCFile(scorePath);
+    result = ("scsynth -N" + scorePath.quote + "_" + outPath.quote + rate
+        + "WAV float -i 2 -o 2 -m 131072 > /dev/null 2>&1").systemCmd;
+    if(result != 0, { fail.value("scsynth gain render failed: " ++ result) });
+    file = SoundFile.openRead(outPath);
+    data = FloatArray.newClear(file.numFrames * 2);
+    file.readData(data);
+    file.close;
+
+    peak = { |start, end|
+        data.copyRange((start * rate * 2).asInteger, (end * rate * 2).asInteger - 1).abs.maxItem
+    };
+    defaultPeak = peak.value(0.1, 0.4);
+    unityPeak = peak.value(0.6, 0.9);
+    mixPeak = peak.value(1.1, 1.4);
+    [defaultPeak, unityPeak, mixPeak].postln;
+    if(defaultPeak < 0.10 or: { defaultPeak > 0.14 }, { fail.value("Default track level outside expected range") });
+    if((unityPeak / defaultPeak - 4).abs > 0.1, { fail.value("Unity level should be four times the default") });
+    if(mixPeak < 0.8 or: { peak.value(0, 2) > 0.951 }, { fail.value("Master mix should limit overlapping tracks") });
+    if(peak.value(1.7, 1.9) > 0.001, { fail.value("Zero track levels must mute the mix") });
+    "ERRONEUS_GAIN_RENDER_OK".postln;
+    0.exit;
+}, { |error| error.reportError; 1.exit; });
+)

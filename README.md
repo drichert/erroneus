@@ -24,7 +24,7 @@ The instrument favors unexpected results that can be discovered, captured, and d
 
 No audio files required: each track has its own simple built-in source.
 
-**Safety:** Start with low headphone/speaker volume. Feedback is clipped and limited, but the instrument is experimental.
+**Safety:** Start with low headphone/speaker volume. Track Level ranges from silence to unity gain (1.0), with a default of 0.25 for mix headroom. Use Level for loudness and Drive for saturation. The summed stereo mix, including the click, is peak-limited before reaching the hardware outputs.
 
 ## Features in the first prototype
 

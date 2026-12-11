@@ -137,12 +137,20 @@
     })
 };
 
+// Protect the hardware output from the combined levels of all tracks and click.
+// Keep the shared output stage after the track group and use a private mix bus.
+~erroneusMakeMasterDef = {
+    SynthDef(\erroneusMaster, { |mixBus = 0, out = 0|
+        Out.ar(out, Limiter.ar(In.ar(mixBus, 2), 0.95, 0.002));
+    })
+};
+
 ~erroneusMakeTrackDef = {
     SynthDef(\erroneusTrack, {
         |out = 0, buf = 0, sampleBuf = 0, sampleRightBuf = 0, sampleMode = 0, startOffset = 0, clockPhaseBus = 0, clockDivision = 0,
          samplePlayback = 0, sampleBeats = 4,
          voice = 0,
-         amp = 0.13, grainMix = 0.8, density = 15,
+         amp = 0.25, grainMix = 0.8, density = 15,
          grainDur = 0.22, pitch = 1, position = 0.35,
          scanHz = 0, spray = 0.025,
          ringMix = 0.35, root = 110, ringTime = 0.15,
@@ -434,7 +442,7 @@
         outputSignal = FreeVerb2.ar(
             colored[0], colored[1], effectiveSpace, 0.72, 0.4
         );
-        outputSignal = Limiter.ar(LeakDC.ar(outputSignal * amp), 0.7);
+        outputSignal = Limiter.ar(LeakDC.ar(outputSignal * Lag.kr(amp.clip(0, 1), 0.02)), 0.7);
         Out.ar(out, outputSignal);
     })
 };
@@ -729,6 +737,11 @@
     });
     ~erroneusClock = nil;
     ~erroneusMetronome = nil;
+    ~erroneusMaster = nil;
+    if(~erroneusMixBus.notNil, {
+        ~erroneusMixBus.free;
+        ~erroneusMixBus = nil;
+    });
     if(~erroneusSeqIdleBuffers.notNil, {
         ~erroneusSeqIdleBuffers.do({ |pair| pair.do(_.free); });
         ~erroneusSeqIdleBuffers = nil;
@@ -780,6 +793,7 @@
         ~erroneusMakeClockDef.value.add;
         ~erroneusMakeMetronomeDef.value.add;
         ~erroneusMakeTrackDef.value.add;
+        ~erroneusMakeMasterDef.value.add;
         Routine({
             s.sync;
 
@@ -801,6 +815,7 @@
             s.sync;
 
             ~erroneusClockPhaseBus = Bus.audio(s, 5);
+            ~erroneusMixBus = Bus.audio(s, 2);
             ~erroneusGroup = Group.head(s);
             // Clock must execute before track In.ar readers in every block.
             ~erroneusClock = Synth.head(~erroneusGroup, \erroneusClock, [
@@ -810,6 +825,7 @@
             ]);
             ~erroneusTracks = Array.fill(4, { |i|
                 Synth.tail(~erroneusGroup, \erroneusTrack, [
+                    \out, ~erroneusMixBus.index,
                     \clockPhaseBus, ~erroneusClockPhaseBus.index,
                     \buf, ~erroneusBuffers[i].bufnum,
                     \sampleBuf, ~erroneusBuffers[i].bufnum,
@@ -818,7 +834,6 @@
                     \root, [55, 80, 135, 220][i],
                     \density, [12, 16, 10, 19][i],
                     \pitch, [1, 0.5, 1.5, -0.75][i],
-                    \amp, 0.115,
                     \bpm, ~erroneusBPM,
                     \seqTimeBuf, ~erroneusSeqIdleBuffers[i][0].bufnum,
                     \seqParamBuf, ~erroneusSeqIdleBuffers[i][1].bufnum
@@ -826,7 +841,11 @@
             });
 
             ~erroneusMetronome = Synth.tail(~erroneusGroup, \erroneusMetronome, [
-                \phaseBus, ~erroneusClockPhaseBus.index
+                \phaseBus, ~erroneusClockPhaseBus.index,
+                \out, ~erroneusMixBus.index
+            ]);
+            ~erroneusMaster = Synth.tail(~erroneusGroup, \erroneusMaster, [
+                \mixBus, ~erroneusMixBus.index
             ]);
             ~erroneusSampleSession = (~erroneusSampleSession ? 0) + 1;
             ~erroneusSampleBuffers = Array.fill(4, { nil });
