@@ -65,6 +65,12 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
     });
 };
 
+~erroneusGuiRefreshMute = {
+    if(~erroneusGuiMuteButton.notNil, {
+        ~erroneusGuiMuteButton.value_(~erroneusTrackMutes[~erroneusGuiSelectedTrack]);
+    });
+};
+
 ~erroneusGuiRefresh = {
     var trackValues;
     trackValues = ~erroneusGuiValues[~erroneusGuiSelectedTrack];
@@ -83,6 +89,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
         });
     });
     ~erroneusGuiRefreshGrainSync.value;
+    ~erroneusGuiRefreshMute.value;
     if(~erroneusGuiMeters.notNil, {
         ~erroneusUpdateStereoMeter.value(~erroneusGuiMeters[0], ~erroneusMeterValues[~erroneusGuiSelectedTrack]);
     });
@@ -148,6 +155,12 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 ~erroneusSetTrackDivision.value(i, 0);
                 ~erroneusGuiRefresh.value;
             });
+
+            ~erroneusGuiMuteButton = Button(window, Rect(340, 77, 112, 24))
+                .states_([["Mute"], ["Muted", Color.white, Color.new255(170, 40, 40)]])
+                .action_({ |button|
+                    ~erroneusSetTrackMute.value(~erroneusGuiSelectedTrack, button.value);
+                });
 
             silenceButton = Button(window, Rect(663, 77, 110, 24));
             silenceButton.states_([["SILENCE ALL"]]);
@@ -225,6 +238,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             window.onClose_({
                 ~erroneusUnsubscribeMeters.value(\track);
                 ~erroneusGuiMeters = nil;
+                ~erroneusGuiMuteButton = nil;
                 ~erroneusGuiWindow = nil;
                 ~erroneusGuiRows = nil;
                 ~erroneusGuiTempoBox = nil;

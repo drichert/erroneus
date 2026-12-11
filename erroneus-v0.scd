@@ -109,6 +109,19 @@
     );
 };
 
+// Track mute is independent of fader level and shared by both control panels.
+~erroneusTrackMutes = Array.fill(4, 0);
+~erroneusSetTrackMute = { |track, muted|
+    if(~erroneusSampleValidTrack.value(track) and: { [0, 1].includes(muted) }, {
+        ~erroneusTrackMutes[track] = muted;
+        ~erroneusTracks[track].set(\mute, muted);
+        {
+            if(~erroneusMainRefreshMute.notNil, { ~erroneusMainRefreshMute.value; });
+            if(~erroneusGuiRefreshMute.notNil, { ~erroneusGuiRefreshMute.value; });
+        }.defer;
+    }, { "Choose a running track 0-3 and mute state 0 or 1.".warn; });
+};
+
 // Loop lengths divide the master 64-beat cycle exactly.
 ~erroneusLoopBeats = [1, 2, 4, 8, 16, 32, 64];
 ~erroneusSetSamplePlayback = { |track, mode = 0, beats = 4|
@@ -206,7 +219,7 @@
         |out = 0, buf = 0, sampleBuf = 0, sampleRightBuf = 0, sampleMode = 0, startOffset = 0, clockPhaseBus = 0, clockDivision = 0,
          samplePlayback = 0, sampleBeats = 4,
          voice = 0,
-         amp = 0.25, grainMix = 0.8, density = 15,
+         amp = 0.25, mute = 0, grainMix = 0.8, density = 15,
          grainDur = 0.22, pitch = 1, position = 0.35,
          scanHz = 0, spray = 0.025,
          ringMix = 0.35, root = 110, ringTime = 0.15,
@@ -226,7 +239,7 @@
         var grainTrigger, freeGrainTrigger, beatPhase, barPhase, gridPhase, gridTrigger;
         var clockSignals, clockReset, clockGate;
         var granular, sound, ring, colored;
-        var feedbackSignal, recordSignal, outputSignal, drift;
+        var feedbackSignal, recordSignal, outputSignal, trackLevel, drift;
         var waveSignal, modFor, m1, m2, m3, m4;
         var effectivePosition, effectiveScan, effectiveSpray, effectiveDensity;
         var effectiveDuration, effectivePitch, effectiveGrainMix;
@@ -498,7 +511,8 @@
         outputSignal = FreeVerb2.ar(
             colored[0], colored[1], effectiveSpace, 0.72, 0.4
         );
-        outputSignal = Limiter.ar(LeakDC.ar(outputSignal * Lag.kr(amp.clip(0, 1), 0.02)), 0.7);
+        trackLevel = Lag.kr(amp.clip(0, 1) * (1 - mute.clip(0, 1)), 0.02);
+        outputSignal = Limiter.ar(LeakDC.ar(outputSignal * trackLevel), 0.7);
         ~erroneusMeterSignal.value(outputSignal, meterEnabled, voice);
         Out.ar(out, outputSignal);
     })
@@ -915,6 +929,7 @@
             ~erroneusSampleModes = Array.fill(4, { 0 });
             ~erroneusPlaybackModes = Array.fill(4, { 0 });
             ~erroneusTrackDivisions = Array.fill(4, { 0 });
+            ~erroneusTrackMutes = Array.fill(4, 0);
             ~erroneusPlaybackBeats = Array.fill(4, { 4 });
             ~erroneusSampleGeneration = Array.fill(4, { 0 });
             ~erroneusSampleStatus = Array.fill(4, { "Capture (no file)" });

@@ -125,6 +125,12 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
     });
 };
 
+~erroneusMainRefreshMute = {
+    if(~erroneusMainMuteButtons.notNil, {
+        4.do({ |t| ~erroneusMainMuteButtons[t].value_(~erroneusTrackMutes[t]); });
+    });
+};
+
 ~erroneusMainRefresh = {
     if(~erroneusMainRows.notNil, {
         4.do({ |t|
@@ -145,6 +151,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             });
         });
         ~erroneusMainRefreshGrainSync.value;
+        ~erroneusMainRefreshMute.value;
     });
 };
 
@@ -225,6 +232,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 });
 
             ~erroneusMainRows = Array.fill(4, { List.new });
+            ~erroneusMainMuteButtons = Array.newClear(4);
             ~erroneusMainMeters = Array.newClear(5);
             ~erroneusMainGrainSyncMenus = Array.newClear(4);
             ~erroneusMainGrainSyncStatus = Array.newClear(4);
@@ -260,6 +268,9 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                         ~erroneusMainRefresh.value;
                     });
 
+                ~erroneusMainMuteButtons[t] = Button(window, Rect(x + 140, topH + 60, 132, 24))
+                    .states_([["Mute"], ["Muted", Color.white, Color.new255(170, 40, 40)]])
+                    .action_({ |button| ~erroneusSetTrackMute.value(t, button.value); });
                 ~erroneusMainRows[t].add(~erroneusLevelFader.value(
                     window, x + 58, meterY, meterHeight,
                     { |amp| ~erroneusMainSet.value(t, \amp, amp); }
@@ -308,6 +319,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             window.onClose_({
                 ~erroneusUnsubscribeMeters.value(\main);
                 ~erroneusMainMeters = nil;
+                ~erroneusMainMuteButtons = nil;
                 ~erroneusMainWindow = nil;
                 ~erroneusMainRows = nil;
                 ~erroneusMainTempoBox = nil;

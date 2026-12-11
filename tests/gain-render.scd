@@ -43,8 +43,10 @@ try({
     events.add([0.01, [\s_new, \erroneusMaster, 1010, 1, 1, \mixBus, 20]]);
     events.add([0.5, [\n_set, 1001, \amp, 1]]);
     3.do({ |i| events.add([1.0, [\n_set, 1002 + i, \amp, 1]]) });
-    4.do({ |i| events.add([1.5, [\n_set, 1001 + i, \amp, 0]]) });
-    events.add([2.0, [\c_set, 0, 0]]);
+    4.do({ |i| events.add([1.5, [\n_set, 1001 + i, \mute, 1]]) });
+    events.add([2.0, [\n_set, 1001, \mute, 0]]);
+    4.do({ |i| events.add([2.5, [\n_set, 1001 + i, \mute, 0, \amp, 0]]) });
+    events.add([3.0, [\c_set, 0, 0]]);
 
     score = Score(events.asArray);
     score.writeOSCFile(scorePath);
@@ -65,8 +67,12 @@ try({
     [defaultPeak, unityPeak, mixPeak].postln;
     if(defaultPeak < 0.10 or: { defaultPeak > 0.14 }, { fail.value("Default track level outside expected range") });
     if((unityPeak / defaultPeak - 4).abs > 0.1, { fail.value("Unity level should be four times the default") });
-    if(mixPeak < 0.8 or: { peak.value(0, 2) > 0.951 }, { fail.value("Master mix should limit overlapping tracks") });
-    if(peak.value(1.7, 1.9) > 0.001, { fail.value("Zero track levels must mute the mix") });
+    if(mixPeak < 0.8 or: { peak.value(0, 3) > 0.951 }, { fail.value("Master mix should limit overlapping tracks") });
+    if(peak.value(1.7, 1.9) > 0.001, { fail.value("Track mute must silence the mix") });
+    if((peak.value(2.1, 2.4) - unityPeak).abs > 0.005, {
+        fail.value("Unmuting one track must restore its previous level")
+    });
+    if(peak.value(2.7, 2.9) > 0.001, { fail.value("Zero track levels must mute the mix") });
     "ERRONEUS_GAIN_RENDER_OK".postln;
     0.exit;
 }, { |error| error.reportError; 1.exit; });

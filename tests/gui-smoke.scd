@@ -99,6 +99,19 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusMainRows[0][2][1].enabled.not, {
                 Error("Main GUI free track must keep density enabled").throw;
             });
+            ~erroneusMainMuteButtons[0].valueAction_(1);
+            0.05.wait;
+            if(~erroneusTrackMutes != [1, 0, 0, 0] or: {
+                ~erroneusGuiMuteButton.value != 1
+            }, { Error("Track mute must be independent and synchronized across panels").throw; });
+            if(~erroneusMainValues[0][\amp] != 0.25 or: { ~erroneusGuiValues[0][\amp] != 1 }, {
+                Error("Mute must preserve fader levels").throw;
+            });
+            ~erroneusGuiMuteButton.valueAction_(0);
+            0.05.wait;
+            if(~erroneusTrackMutes[0] != 0 or: { ~erroneusMainMuteButtons[0].value != 0 }, {
+                Error("Unmute from the track panel must update main").throw;
+            });
             ~erroneusMainRows[2][5][1].valueAction_(0.5);
             if((~erroneusMainValues[2][\position] - 0.5).abs > 0.001, {
                 Error("Main GUI slider did not update its own track").throw;
