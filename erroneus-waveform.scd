@@ -7,6 +7,7 @@
 //   key         [session, generation, path] of the sample it describes
 //   status      \analyzing | \ready | \failed
 //   frames, sampleRate, channels
+//   peak, gain  mono-mix peak and display gain (1/peak) that normalizes it
 //   levels      peak pyramid: Events (binFrames, mins, maxs), fine to coarse
 //   viewStart, viewFrames   visible frame range (zoom/pan)
 //   path        file path (deep zoom reads raw samples from it)
@@ -250,7 +251,7 @@
 
 // One [lo, hi] pair per pixel column for the current view.
 ~erroneusWaveformColumns = { |entry, width|
-    var fpp, level, cols, raw, base;
+    var fpp, level, cols, raw, base, gain;
     fpp = entry[\viewFrames] / width;
     cols = Array.new(width);
     if(fpp < ~erroneusWaveformBaseBin, {
@@ -276,6 +277,9 @@
             cols.add([level[\mins].copyRange(b0, b1 - 1).minItem, level[\maxs].copyRange(b0, b1 - 1).maxItem]);
         });
     });
+    // Normalize for display: the loudest peak of the file fills the full height.
+    gain = entry[\gain] ? 1;
+    if(gain != 1, { cols = cols.collect({ |c| c * gain }); });
     cols
 };
 
@@ -287,7 +291,7 @@
     entry = (status: \analyzing, sensitivity: 0.5, selected: Array.new, onsets: Array.new, path: path.asString);
     Routine({
         var file, frames, channels, hop, chunk, novelty, pos, data, base;
-        var prevLog, hopCount, mins, maxs;
+        var prevLog, hopCount, mins, maxs, peak;
         file = SoundFile.new;
         if(file.openRead(path.asString).not, {
             entry[\status] = \failed;
@@ -343,6 +347,9 @@
             entry[\frames] = frames;
             entry[\channels] = channels;
             entry[\sampleRate] = file.sampleRate;
+            peak = max(mins.abs.maxItem, maxs.abs.maxItem);
+            entry[\peak] = peak;
+            entry[\gain] = if(peak > 1e-4, { 1 / peak }, { 1 });
             entry[\levels] = ~erroneusWaveformBuildLevels.value(mins, maxs);
             entry[\hopFrames] = hop;
             entry[\novelty] = novelty;
