@@ -4,6 +4,11 @@
 // For headless parser validation, set ~erroneusGuiCompileOnly = true first.
 
 (
+if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
+    thisProcess.interpreter.executeFile(
+        thisProcess.nowExecutingPath.dirname +/+ "erroneus-meter-gui.scd"
+    );
+});
 ~erroneusGuiSpecs = [
     // key, label, min, max, warp, initial
     [\amp,       "Level",        0.0,     1.0, \lin, 0.25],
@@ -60,6 +65,12 @@
     });
 };
 
+~erroneusGuiRefreshMute = {
+    if(~erroneusGuiMuteButton.notNil, {
+        ~erroneusGuiMuteButton.value_(~erroneusTrackMutes[~erroneusGuiSelectedTrack]);
+    });
+};
+
 ~erroneusGuiRefresh = {
     var trackValues;
     trackValues = ~erroneusGuiValues[~erroneusGuiSelectedTrack];
@@ -69,10 +80,19 @@
         value = trackValues[row[0]];
         // value_ does not trigger slider.action. Switching tracks must
         // never send stale values to the newly selected Synth.
-        row[1].value_(row[3].unmap(value).clip(0.0, 1.0));
-        row[2].string_(value.round(0.001).asString);
+        if(row[0] == \amp, {
+            row[1].value_(~erroneusLevelPosition.value(value));
+            row[2].string_(~erroneusLevelLabel.value(value));
+        }, {
+            row[1].value_(row[3].unmap(value).clip(0.0, 1.0));
+            row[2].string_(value.round(0.001).asString);
+        });
     });
     ~erroneusGuiRefreshGrainSync.value;
+    ~erroneusGuiRefreshMute.value;
+    if(~erroneusGuiMeters.notNil, {
+        ~erroneusUpdateStereoMeter.value(~erroneusGuiMeters[0], ~erroneusMeterValues[~erroneusGuiSelectedTrack]);
+    });
 };
 
 ~erroneusOpenGUI = {
@@ -80,6 +100,9 @@
     var silenceButton, title, footer, rows, rowFactory, syncMenu, syncStatus;
     var tempoBox, transportButton;
 
+    if(~erroneusLevelFader.isNil, {
+        "Evaluate erroneus-meter-gui.scd before opening the track panel.".warn;
+    }, {
     if(~erroneusTracks.isNil or: { ~erroneusTracks.size != 4 }, {
         "Start erroneus-v0.scd and wait for all four tracks before opening the GUI.".warn;
     }, {
@@ -133,6 +156,12 @@
                 ~erroneusGuiRefresh.value;
             });
 
+            ~erroneusGuiMuteButton = Button(window, Rect(340, 77, 112, 24))
+                .states_([["Mute"], ["Muted", Color.white, Color.new255(170, 40, 40)]])
+                .action_({ |button|
+                    ~erroneusSetTrackMute.value(~erroneusGuiSelectedTrack, button.value);
+                });
+
             silenceButton = Button(window, Rect(663, 77, 110, 24));
             silenceButton.states_([["SILENCE ALL"]]);
             silenceButton.action_({
@@ -155,14 +184,31 @@
             ~erroneusGuiGrainSyncMenu = syncMenu;
             ~erroneusGuiGrainSyncStatus = syncStatus;
 
+            rows.add(~erroneusLevelFader.value(window, 18, 174, 190,
+                { |amp| ~erroneusGuiSet.value(\amp, amp); }
+            ));
+            ~erroneusGuiMeters = [
+                ~erroneusStereoMeter.value(window, 84, 174, 190, "Peak dBFS"),
+                ~erroneusStereoMeter.value(window, 38, 425, 175, "Master dBFS")
+            ];
+            ~erroneusSubscribeMeters.value(\track, { |index, peaks|
+                if(index == 4, {
+                    ~erroneusUpdateStereoMeter.value(~erroneusGuiMeters[1], peaks);
+                }, {
+                    if(index == ~erroneusGuiSelectedTrack, {
+                        ~erroneusUpdateStereoMeter.value(~erroneusGuiMeters[0], peaks);
+                    });
+                });
+            });
+
             rowFactory = { |entry, index|
                 var key, spec, y, label, slider, readout;
                 key = entry[0];
                 spec = ControlSpec.new(entry[2], entry[3], entry[4]);
                 y = 150 + (index * 30);
-                label = StaticText(window, Rect(18, y, 132, 24));
+                label = StaticText(window, Rect(178, y, 132, 24));
                 label.string_(entry[1]);
-                slider = Slider(window, Rect(153, y + 2, 508, 20));
+                slider = Slider(window, Rect(313, y + 2, 348, 20));
                 readout = StaticText(window, Rect(673, y, 95, 24));
                 slider.action_({ |widget|
                     var value;
@@ -172,7 +218,7 @@
                 });
                 rows.add([key, slider, readout, spec]);
             };
-            ~erroneusGuiSpecs.do({ |entry, index|
+            ~erroneusGuiSpecs.copyRange(1, 14).do({ |entry, index|
                 rowFactory.value(entry, index);
             });
 
@@ -190,6 +236,9 @@
                 ~erroneusGuiRefresh.value;
             });
             window.onClose_({
+                ~erroneusUnsubscribeMeters.value(\track);
+                ~erroneusGuiMeters = nil;
+                ~erroneusGuiMuteButton = nil;
                 ~erroneusGuiWindow = nil;
                 ~erroneusGuiRows = nil;
                 ~erroneusGuiTempoBox = nil;
@@ -201,6 +250,7 @@
             ~erroneusGuiRefreshTransport.value;
             window.front;
         });
+    });
     });
 };
 

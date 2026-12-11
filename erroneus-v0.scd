@@ -109,6 +109,19 @@
     );
 };
 
+// Track mute is independent of fader level and shared by both control panels.
+~erroneusTrackMutes = Array.fill(4, 0);
+~erroneusSetTrackMute = { |track, muted|
+    if(~erroneusSampleValidTrack.value(track) and: { [0, 1].includes(muted) }, {
+        ~erroneusTrackMutes[track] = muted;
+        ~erroneusTracks[track].set(\mute, muted);
+        {
+            if(~erroneusMainRefreshMute.notNil, { ~erroneusMainRefreshMute.value; });
+            if(~erroneusGuiRefreshMute.notNil, { ~erroneusGuiRefreshMute.value; });
+        }.defer;
+    }, { "Choose a running track 0-3 and mute state 0 or 1.".warn; });
+};
+
 // Loop lengths divide the master 64-beat cycle exactly.
 ~erroneusLoopBeats = [1, 2, 4, 8, 16, 32, 64];
 ~erroneusSetSamplePlayback = { |track, mode = 0, beats = 4|
@@ -137,11 +150,67 @@
     })
 };
 
+// Measure sample peaks over reporting intervals. Enable replies only while a
+// meter panel is open. A delayed reset leaves the completed peak for SendReply.
+~erroneusMeterSignal = { |signal, enabled, id|
+    var tick = Impulse.kr(15);
+    SendReply.kr(tick * enabled, '/erroneus/levels',
+        Peak.kr(signal, Delay1.kr(tick)), id);
+};
+
+~erroneusMeterValues = Array.fill(5, { [0, 0] });
+~erroneusMeterClients = ~erroneusMeterClients ? IdentityDictionary.new;
+~erroneusPublishMeter = { |index, peaks|
+    ~erroneusMeterValues[index] = peaks;
+    ~erroneusMeterClients.values.do({ |action| action.value(index, peaks); });
+};
+~erroneusRefreshMetering = {
+    var enabled = (~erroneusMeterClients.size > 0).binaryValue;
+    if(~erroneusTracks.notNil, {
+        ~erroneusTracks.do({ |track| if(track.notNil, { track.set(\meterEnabled, enabled); }); });
+    });
+    if(~erroneusMaster.notNil, { ~erroneusMaster.set(\meterEnabled, enabled); });
+};
+~erroneusSubscribeMeters = { |key, action|
+    ~erroneusMeterClients[key] = action;
+    if(~erroneusMeterReply.isNil, {
+        ~erroneusMeterReply = OSCFunc({ |msg|
+            var index = msg[2].asInteger, nodeID = msg[1], peaks = msg.copyRange(3, 4);
+            {
+                var node;
+                if(index == 4, { node = ~erroneusMaster; }, {
+                    if(~erroneusTracks.notNil and: { index >= 0 and: { index < 4 } }, {
+                        node = ~erroneusTracks[index];
+                    });
+                });
+                if(~erroneusMeterClients.size > 0 and: { node.notNil and: { node.nodeID == nodeID } }, {
+                    ~erroneusPublishMeter.value(index, peaks);
+                });
+            }.defer;
+        }, '/erroneus/levels', Server.default.addr).permanent_(true);
+    });
+    ~erroneusRefreshMetering.value;
+    5.do({ |index| action.value(index, ~erroneusMeterValues[index]); });
+};
+~erroneusUnsubscribeMeters = { |key|
+    ~erroneusMeterClients.removeAt(key);
+    if(~erroneusMeterClients.size == 0, {
+        if(~erroneusMeterReply.notNil, {
+            ~erroneusMeterReply.free;
+            ~erroneusMeterReply = nil;
+        });
+        ~erroneusMeterValues = Array.fill(5, { [0, 0] });
+    });
+    ~erroneusRefreshMetering.value;
+};
+
 // Protect the hardware output from the combined levels of all tracks and click.
 // Keep the shared output stage after the track group and use a private mix bus.
 ~erroneusMakeMasterDef = {
-    SynthDef(\erroneusMaster, { |mixBus = 0, out = 0|
-        Out.ar(out, Limiter.ar(In.ar(mixBus, 2), 0.95, 0.002));
+    SynthDef(\erroneusMaster, { |mixBus = 0, out = 0, meterEnabled = 0|
+        var signal = Limiter.ar(In.ar(mixBus, 2), 0.95, 0.002);
+        ~erroneusMeterSignal.value(signal, meterEnabled, 4);
+        Out.ar(out, signal);
     })
 };
 
@@ -150,7 +219,7 @@
         |out = 0, buf = 0, sampleBuf = 0, sampleRightBuf = 0, sampleMode = 0, startOffset = 0, clockPhaseBus = 0, clockDivision = 0,
          samplePlayback = 0, sampleBeats = 4,
          voice = 0,
-         amp = 0.25, grainMix = 0.8, density = 15,
+         amp = 0.25, mute = 0, grainMix = 0.8, density = 15,
          grainDur = 0.22, pitch = 1, position = 0.35,
          scanHz = 0, spray = 0.025,
          ringMix = 0.35, root = 110, ringTime = 0.15,
@@ -160,7 +229,7 @@
          mod2Wave = 2, mod2Target = 0, mod2Rate = 0.30, mod2Depth = 0, mod2SyncDivision = 0,
          mod3Wave = 3, mod3Target = 0, mod3Rate = 0.60, mod3Depth = 0, mod3SyncDivision = 0,
          mod4Wave = 4, mod4Target = 0, mod4Rate = 1.00, mod4Depth = 0, mod4SyncDivision = 0,
-         seqOn = 0, seqTimeBuf = 0, seqParamBuf = 0, seqBeats = 4, bpm = 120|
+         seqOn = 0, seqTimeBuf = 0, seqParamBuf = 0, seqBeats = 4, bpm = 120, meterEnabled = 0|
 
         var base, internal, material, sampleDirect;
         var captureGrains, sampleGrains, stemFrame, readFrame;
@@ -170,7 +239,7 @@
         var grainTrigger, freeGrainTrigger, beatPhase, barPhase, gridPhase, gridTrigger;
         var clockSignals, clockReset, clockGate;
         var granular, sound, ring, colored;
-        var feedbackSignal, recordSignal, outputSignal, drift;
+        var feedbackSignal, recordSignal, outputSignal, trackLevel, drift;
         var waveSignal, modFor, m1, m2, m3, m4;
         var effectivePosition, effectiveScan, effectiveSpray, effectiveDensity;
         var effectiveDuration, effectivePitch, effectiveGrainMix;
@@ -442,8 +511,11 @@
         outputSignal = FreeVerb2.ar(
             colored[0], colored[1], effectiveSpace, 0.72, 0.4
         );
-        outputSignal = Limiter.ar(LeakDC.ar(outputSignal * Lag.kr(amp.clip(0, 1), 0.02)), 0.7);
-        Out.ar(out, outputSignal);
+        trackLevel = Lag.kr(amp.clip(0, 1), 0.02);
+        outputSignal = Limiter.ar(LeakDC.ar(outputSignal * trackLevel), 0.7);
+        // Meter the post-fader signal even when the track is muted.
+        ~erroneusMeterSignal.value(outputSignal, meterEnabled, voice);
+        Out.ar(out, outputSignal * Lag.kr(1 - mute.clip(0, 1), 0.02));
     })
 };
 
@@ -778,6 +850,8 @@
         ~erroneusBuffers = nil;
     });
     ~erroneusTracks = nil;
+    ~erroneusMeterValues = Array.fill(5, { [0, 0] });
+    { 5.do({ |index| ~erroneusPublishMeter.value(index, [0, 0]); }); }.defer;
     "Erroneus stopped".postln;
 };
 
@@ -856,9 +930,11 @@
             ~erroneusSampleModes = Array.fill(4, { 0 });
             ~erroneusPlaybackModes = Array.fill(4, { 0 });
             ~erroneusTrackDivisions = Array.fill(4, { 0 });
+            ~erroneusTrackMutes = Array.fill(4, 0);
             ~erroneusPlaybackBeats = Array.fill(4, { 4 });
             ~erroneusSampleGeneration = Array.fill(4, { 0 });
             ~erroneusSampleStatus = Array.fill(4, { "Capture (no file)" });
+            ~erroneusRefreshMetering.value;
             ~erroneusResetPanelState.value;
             ~erroneusSampleNotify.value;
 

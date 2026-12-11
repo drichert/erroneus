@@ -20,7 +20,7 @@ if(~erroneusOpenGUI.isNil, {
 }, {
     ~erroneusTracks = [nil, nil, nil, nil];
     ~erroneusTrackDivisions = [0, 4, 0, 0];
-    AppClock.sched(0.1, {
+    AppClock.sched(0.1, Routine({
         var status = 0;
         try({
             ~erroneusOpenGUI.value;
@@ -33,6 +33,17 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusMainSpecs[0][3] != 1 or: { ~erroneusMainMakeDefaults.value(0)[\amp] != 0.25 }, {
                 Error("Main track level must match the single-track panel").throw;
             });
+            if(~erroneusGuiRows[0][1].orientation != \vertical, {
+                Error("Level fader must be vertical").throw;
+            });
+            ~erroneusGuiRows[0][1].valueAction_(0.8);
+            if((~erroneusGuiValues[0][\amp] - (-12).dbamp).abs > 0.002, {
+                Error("Fader must map position to dB-scaled gain").throw;
+            });
+            ~erroneusGuiRows[0][1].valueAction_(0);
+            if(~erroneusGuiValues[0][\amp] != 0, { Error("Fader bottom must mute").throw; });
+            ~erroneusGuiRows[0][1].valueAction_(1);
+            if(~erroneusGuiValues[0][\amp] != 1, { Error("Fader top must reach unity").throw; });
             if(~erroneusGuiRows.size != 15, {
                 Error("Expected 15 slider rows").throw;
             });
@@ -63,6 +74,22 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusClockRunning != 1, { Error("Resume GUI did not start clock").throw; });
             ~erroneusOpenMainGUI.value;
             if(~erroneusMainWindow.isNil, { Error("Main GUI did not create a window").throw; });
+            ~erroneusPublishMeter.value(0, [(-12).dbamp, (-24).dbamp]);
+            ~erroneusPublishMeter.value(4, [(-6).dbamp, (-3).dbamp]);
+            // Qt 3.13 LevelIndicator's value getter is a dummy value.
+            // Check the numeric readouts driven by the same peak update.
+            if((~erroneusMainMeters[0][\readouts].collect(_.string)) != ["L -12", "R -24"], {
+                Error("Stereo track meters must show distinct dBFS values").throw;
+            });
+            if((~erroneusMainMeters[4][\readouts].collect(_.string)) != ["L -6", "R -3"] or: {
+                (~erroneusGuiMeters[1][\readouts].collect(_.string)) != ["L -6", "R -3"]
+            }, { Error("Both panels must display master levels").throw; });
+            if(~erroneusGuiMeters[0][\readouts][0].string != "L -12", {
+                Error("Selected-track meter must receive track data").throw;
+            });
+            if((~erroneusLevelPosition.value((-24).dbamp) - 0.6).abs > 0.001, {
+                Error("Meter bars must use dBFS scaling").throw;
+            });
             if(~erroneusMainRows.size != 4 or: { ~erroneusMainRows[3].size != 15 }, {
                 Error("Main GUI needs four columns of 15 sliders").throw;
             });
@@ -71,6 +98,19 @@ if(~erroneusOpenGUI.isNil, {
             });
             if(~erroneusMainRows[0][2][1].enabled.not, {
                 Error("Main GUI free track must keep density enabled").throw;
+            });
+            ~erroneusMainMuteButtons[0].valueAction_(1);
+            0.05.wait;
+            if(~erroneusTrackMutes != [1, 0, 0, 0] or: {
+                ~erroneusGuiMuteButton.value != 1
+            }, { Error("Track mute must be independent and synchronized across panels").throw; });
+            if(~erroneusMainValues[0][\amp] != 0.25 or: { ~erroneusGuiValues[0][\amp] != 1 }, {
+                Error("Mute must preserve fader levels").throw;
+            });
+            ~erroneusGuiMuteButton.valueAction_(0);
+            0.05.wait;
+            if(~erroneusTrackMutes[0] != 0 or: { ~erroneusMainMuteButtons[0].value != 0 }, {
+                Error("Unmute from the track panel must update main").throw;
             });
             ~erroneusMainRows[2][5][1].valueAction_(0.5);
             if((~erroneusMainValues[2][\position] - 0.5).abs > 0.001, {
@@ -94,6 +134,11 @@ if(~erroneusOpenGUI.isNil, {
             });
             "ERRONEUS_MAIN_GUI_SMOKE_OK".postln;
             ~erroneusMainWindow.close;
+            // Allow the Qt close event to run the subscription cleanup.
+            0.05.wait;
+            if(~erroneusMeterClients.size != 1 or: { ~erroneusMeterReply.isNil }, {
+                Error("Closing main panel must retain the track panel subscription").throw;
+            });
             ~erroneusOpenModGUI.value;
             if(~erroneusModWindow.isNil, {
                 Error("Modulation GUI did not create a window").throw;
@@ -203,6 +248,10 @@ if(~erroneusOpenGUI.isNil, {
             ~erroneusModWindow.close;
             "ERRONEUS_GUI_SMOKE_OK".postln;
             ~erroneusGuiWindow.close;
+            0.05.wait;
+            if(~erroneusMeterClients.size != 0 or: { ~erroneusMeterReply.notNil }, {
+                Error("Meters must unsubscribe when the final panel closes").throw;
+            });
         }, { |error|
             error.reportError;
             "ERRONEUS_GUI_SMOKE_FAILED".postln;
@@ -210,6 +259,6 @@ if(~erroneusOpenGUI.isNil, {
         });
         status.exit;
         nil;
-    });
+    }));
 });
 )

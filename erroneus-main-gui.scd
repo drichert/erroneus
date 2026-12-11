@@ -4,6 +4,11 @@
 // Start erroneus-v0.scd first. For headless parsing: ~erroneusMainGuiCompileOnly = true.
 
 (
+if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
+    thisProcess.interpreter.executeFile(
+        thisProcess.nowExecutingPath.dirname +/+ "erroneus-meter-gui.scd"
+    );
+});
 // Load the dialog modules (Samples, Modulation, Sequencer) from this file's folder
 // if they are not loaded yet, without opening them. Evaluate this file from a
 // saved document so its folder is known; otherwise evaluate those files directly.
@@ -120,6 +125,12 @@
     });
 };
 
+~erroneusMainRefreshMute = {
+    if(~erroneusMainMuteButtons.notNil, {
+        4.do({ |t| ~erroneusMainMuteButtons[t].value_(~erroneusTrackMutes[t]); });
+    });
+};
+
 ~erroneusMainRefresh = {
     if(~erroneusMainRows.notNil, {
         4.do({ |t|
@@ -130,17 +141,26 @@
                 value = trackValues[row[0]];
                 // value_ does not trigger slider.action, so a refresh never
                 // sends stale values to a Synth.
-                row[1].value_(row[3].unmap(value).clip(0.0, 1.0));
-                row[2].string_(value.round(0.001).asString);
+                if(row[0] == \amp, {
+                    row[1].value_(~erroneusLevelPosition.value(value));
+                    row[2].string_(~erroneusLevelLabel.value(value));
+                }, {
+                    row[1].value_(row[3].unmap(value).clip(0.0, 1.0));
+                    row[2].string_(value.round(0.001).asString);
+                });
             });
         });
         ~erroneusMainRefreshGrainSync.value;
+        ~erroneusMainRefreshMute.value;
     });
 };
 
 ~erroneusOpenMainGUI = {
-    var window, colW, colGap, left, topH, rowH, rowsTop;
+    var window, colW, colGap, left, topH, rowH, rowsTop, meterY, meterHeight, masterX;
 
+    if(~erroneusLevelFader.isNil, {
+        "Evaluate erroneus-meter-gui.scd before opening the main panel.".warn;
+    }, {
     if(~erroneusTracks.isNil or: { ~erroneusTracks.size != 4 }, {
         "Start erroneus-v0.scd and wait for all four tracks before opening the GUI.".warn;
     }, {
@@ -156,12 +176,15 @@
             colGap = 8;
             left = 12;
             topH = 52;
-            rowH = 26;
-            rowsTop = topH + 94;
+            rowH = 22;
+            meterY = topH + 116;
+            meterHeight = 124;
+            rowsTop = meterY + meterHeight + 34;
+            masterX = left + (4 * (colW + colGap));
 
             window = Window(
                 "Erroneus | Main",
-                Rect(60, 45, left * 2 + (colW * 4) + (colGap * 3), rowsTop + (rowH * 15) + 62)
+                Rect(60, 45, masterX + 102, rowsTop + (rowH * 14) + 62)
             );
             ~erroneusMainWindow = window;
 
@@ -209,6 +232,8 @@
                 });
 
             ~erroneusMainRows = Array.fill(4, { List.new });
+            ~erroneusMainMuteButtons = Array.newClear(4);
+            ~erroneusMainMeters = Array.newClear(5);
             ~erroneusMainGrainSyncMenus = Array.newClear(4);
             ~erroneusMainGrainSyncStatus = Array.newClear(4);
 
@@ -243,7 +268,18 @@
                         ~erroneusMainRefresh.value;
                     });
 
-                ~erroneusMainSpecs.do({ |entry, index|
+                ~erroneusMainMuteButtons[t] = Button(window, Rect(x + 140, topH + 60, 132, 24))
+                    .states_([["Mute"], ["Muted", Color.white, Color.new255(170, 40, 40)]])
+                    .action_({ |button| ~erroneusSetTrackMute.value(t, button.value); });
+                ~erroneusMainRows[t].add(~erroneusLevelFader.value(
+                    window, x + 58, meterY, meterHeight,
+                    { |amp| ~erroneusMainSet.value(t, \amp, amp); }
+                ));
+                ~erroneusMainMeters[t] = ~erroneusStereoMeter.value(
+                    window, x + 132, meterY, meterHeight, "Peak dBFS"
+                );
+
+                ~erroneusMainSpecs.copyRange(1, 14).do({ |entry, index|
                     var key, spec, y, slider, readout;
                     key = entry[0];
                     spec = ControlSpec.new(entry[2], entry[3], entry[4]);
@@ -264,7 +300,16 @@
                 });
             });
 
-            StaticText(window, Rect(left, rowsTop + (rowH * 15) + 8, window.bounds.width - (left * 2), 46))
+            StaticText(window, Rect(masterX, topH + 4, 98, 22))
+                .string_("MASTER").font_(Font.default.boldVariant);
+            ~erroneusMainMeters[4] = ~erroneusStereoMeter.value(
+                window, masterX + 6, meterY, meterHeight, "Peak dBFS"
+            );
+            ~erroneusSubscribeMeters.value(\main, { |index, peaks|
+                ~erroneusUpdateStereoMeter.value(~erroneusMainMeters[index], peaks);
+            });
+
+            StaticText(window, Rect(left, rowsTop + (rowH * 14) + 8, window.bounds.width - (left * 2), 46))
                 .string_(
                     "Position = absolute location in the loaded file / capture buffer. "
                     ++ "Scan Hz 0 holds that position.\n"
@@ -272,6 +317,9 @@
                 );
 
             window.onClose_({
+                ~erroneusUnsubscribeMeters.value(\main);
+                ~erroneusMainMeters = nil;
+                ~erroneusMainMuteButtons = nil;
                 ~erroneusMainWindow = nil;
                 ~erroneusMainRows = nil;
                 ~erroneusMainTempoBox = nil;
@@ -284,6 +332,7 @@
             ~erroneusMainRefreshTransport.value;
             window.front;
         });
+    });
     });
 };
 
