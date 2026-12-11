@@ -70,7 +70,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
         Pen.color = colors[\text];
         Pen.stringAtPoint(
             case
-            { entry.isNil } { "No sample loaded (live capture)" }
+            { entry.isNil } { "No sample loaded (built-in test source)" }
             { entry[\status] == \failed } { "Could not read waveform" }
             { "Analyzing..." },
             Point(8, 6)
@@ -245,7 +245,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             );
             ~erroneusSampleWindow = window;
             heading = StaticText(window, Rect(18, 12, 900, 27));
-            heading.string_("ERRONEUS  |  SAMPLES AND LIVE CAPTURE");
+            heading.string_("ERRONEUS  |  SAMPLES AND TEST SOURCE");
             heading.font_(Font.default.boldVariant);
 
             labels = Array.newClear(4);

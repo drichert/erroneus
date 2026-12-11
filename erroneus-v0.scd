@@ -141,7 +141,7 @@
     SynthDef(\erroneusTrack, {
         |out = 0, buf = 0, sampleBuf = 0, sampleRightBuf = 0, sampleMode = 0, startOffset = 0, clockPhaseBus = 0, clockDivision = 0,
          samplePlayback = 0, sampleBeats = 4,
-         voice = 0, sourceMode = 0, inputGain = 0.25,
+         voice = 0,
          amp = 0.13, grainMix = 0.8, density = 15,
          grainDur = 0.22, pitch = 1, position = 0.35,
          scanHz = 0, spray = 0.025,
@@ -154,11 +154,11 @@
          mod4Wave = 4, mod4Target = 0, mod4Rate = 1.00, mod4Depth = 0, mod4SyncDivision = 0,
          seqOn = 0, seqTimeBuf = 0, seqParamBuf = 0, seqBeats = 4, bpm = 120|
 
-        var base, internal, external, material, captureMaterial, sampleDirect;
+        var base, internal, material, sampleDirect;
         var captureGrains, sampleGrains, stemFrame, readFrame;
         var samplePhase, activeBuf, activeRightBuf, sampleOn, phase, readPos;
         var loopPhase, loopTrigger, syncedFrame, retriggerFrame, retriggerGate, sampleFrames, playbackGate;
-        var recordEnabled, captureWriteHead, captureReadPos, absoluteReadPos;
+        var recordEnabled;
         var grainTrigger, freeGrainTrigger, beatPhase, barPhase, gridPhase, gridTrigger;
         var clockSignals, clockReset, clockGate;
         var granular, sound, ring, colored;
@@ -254,21 +254,12 @@
                   * Decay2.kr(Dust.kr(0.8 + (voice * 0.3)), 0.01, 0.65),
                 (base * 6).clip(100, 7000), 0.26
             );
-        // Attenuate live audio before it reaches direct playback, capture and feedback.
-        // A 40 ms ramp prevents level clicks when using the GUI.
-        external = SoundIn.ar([0, 1]) * Lag.kr(inputGain.clip(0, 2), 0.04);
-        captureMaterial = (internal * (1 - sourceMode.clip(0, 1)))
-                        + (external * sourceMode.clip(0, 1));
         // Capture remains mono. Sample L/R are separate mono file buffers so
         // GrainBuf can read both channels with identical onset and position.
         // For a mono sample the right reader aliases the left buffer.
         sampleOn = sampleMode.clip(0, 1);
-        // Use the SAME run gate for recording and the mirrored capture head.
-        // Both hold their position during freeze or sample mode.
+        // Recording holds during freeze or sample mode.
         recordEnabled = (1 - freeze.clip(0, 1)) * (1 - sampleOn);
-        captureWriteHead = A2K.kr(
-            Phasor.ar(0, recordEnabled, 0, BufFrames.kr(buf))
-        ) / BufFrames.kr(buf);
         activeBuf = Select.kr(sampleOn, [buf, sampleBuf]);
         activeRightBuf = Select.kr(sampleOn, [buf, sampleRightBuf]);
         sampleFrames = BufFrames.kr(activeBuf).max(2);
@@ -363,22 +354,12 @@
             BufRd.ar(1, activeBuf, readFrame, 1, 4),
             BufRd.ar(1, activeRightBuf, readFrame, 1, 4)
         ] * Lag.ar(playbackGate, 0.003);
-        material = (captureMaterial * (1 - sampleOn)) + (sampleDirect * sampleOn);
+        material = (internal * (1 - sampleOn)) + (sampleDirect * sampleOn);
 
-        // Scan and drift offset either reference system. Scan Hz 0 holds
-        // a constant delay behind the live-input write head.
+        // Scan and drift offset the absolute buffer position.
         phase = Phasor.kr(0, effectiveScan / ControlRate.ir, 0, 1);
         drift = LFNoise1.kr(0.2 + (evolve * 2)).range(effectiveSpray.neg, effectiveSpray);
-        absoluteReadPos = (phase + effectivePosition + drift).wrap(0.002, 0.998);
-        // Only live INPUT capture measures Position behind the write head.
-        // Synth capture and loaded samples retain absolute buffer positions.
-        // Freeze holds captureWriteHead alongside the actual recorder.
-        captureReadPos = (captureWriteHead - effectivePosition + phase + drift)
-            .wrap(0.002, 0.998);
-        readPos = Select.kr(
-            sourceMode.clip(0, 1) * (1 - sampleOn),
-            [absoluteReadPos, captureReadPos]
-        );
+        readPos = (phase + effectivePosition + drift).wrap(0.002, 0.998);
         // A sequence hit scans the file from its region start, at its own rate.
         readPos = Select.kr(seqActive, [
             readPos,
@@ -793,7 +774,7 @@
     s.options.hardwareBufferSize = 256;
     s.options.memSize = 131072;
     s.options.numOutputBusChannels = 2;
-    s.options.numInputBusChannels = 2;
+    s.options.numInputBusChannels = 0;
 
     s.waitForBoot({
         ~erroneusMakeClockDef.value.add;
@@ -882,7 +863,6 @@ if(~erroneusCompileOnly != true, { ~erroneusStart.value; });
 // ~erroneusTracks[0].set(\spray, 0.12, \density, 30, \grainDur, 0.09);
 // ~erroneusTracks[1].set(\feedback, 0.65, \drive, 0.5, \ringMix, 0.8);
 // ~erroneusTracks[2].set(\pitch, -1, \scanHz, -0.02, \space, 0.7);
-// ~erroneusTracks[3].set(\sourceMode, 1, \inputGain, 0.25); // Live input at -12 dB approx.
 // ~erroneusTracks.do({ |t| t.set(\amp, 0.07); });
 // Four independent modulators per track, depth = 0 until enabled.
 // ~erroneusTracks[0].set(\mod1Wave, 0, \mod1Target, 1, \mod1Rate, 0.2, \mod1Depth, 0.5);

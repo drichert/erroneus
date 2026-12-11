@@ -11,7 +11,7 @@ The design borrows broad behaviors from the Torso S-4 while leaving routing, mod
 ```text
                      +-----------------------------+
                      |                             |
-internal/live source |                             v
+internal source      |                             v
        |             |                   mono capture buffer
        +----> record mix <--- filtered feedback    |
        |                                           |
@@ -78,9 +78,7 @@ The preferred incremental route is a native desktop shell/controller (C++ with Q
 - [ ] Verify headless SynthDef compilation in GitHub Actions
 - [ ] Listen and profile on a Latitude 7300; measure CPU and audio dropouts
 - [x] Add non-destructive mono/stereo sample loading with independent track buffers (v0.6; hardware validation pending)
-- [ ] Exercise audio-recording and live-input paths end-to-end on the Latitude
 - [x] Add split-channel stereo file granulation (pending listening/CPU validation)
-- [ ] Expand the independent live capture history to stereo (deferred, not part of the current stereo-file work)
 - [x] Add waveform display, onset detection and multi-region selection for loaded samples (`erroneus-waveform.scd`; selection does not yet drive playback)
 - [ ] Add click-free sample switching, stereo-to-mono downmix and sample normalization
 - [x] Add a first-pass GUI panel for listening to parameter sweeps (not a production GUI)
@@ -93,12 +91,6 @@ The preferred incremental route is a native desktop shell/controller (C++ with Q
 ## Control fluidity experiments
 
 The basic Qt slider panel exists to expose discontinuities and zippering before choosing control smoothing. Keep GUI-driven values distinct from audio-engine smoothing: sliders send numerical Synth.set messages directly, and the engine does not yet apply a dedicated lag stage to every parameter. This is deliberate so audible discontinuities can be identified. The GUI retains the values commanded from that panel per track but does not query parameters back from the Synths.
-
-## Live-input level control
-
-`SoundIn.ar([0, 1])` feeds a per-track `inputGain` control (default 0.25, range 0–2) smoothed by `Lag.kr` over 40 ms. The gain is applied before `material` is used for direct playback, buffer recording, granular processing, and feedback. It does not affect the built-in internal source. This avoids conflating input attenuation with track output level and provides safe testing headroom for external audio.
-
-This is post-capture software gain, **not** an analog interface preamp control. ADC or operating-system clipping must be addressed upstream.
 
 ## First modulation matrix (v0.2)
 
@@ -159,16 +151,9 @@ file's own boundary. Hardware listening, GUI responsiveness,
 stereo separation, rapid reload/unload and four-stem CPU remain to be
 verified on the Latitude 7300. See issue #17 for controlled profiling.
 
-## Position reference and input gestures (v0.4 exploration)
+## Position reference
 
-Position references:
-
-- Input capture: normalized look-back distance from the capture write head, allowing the same delay behind live input to move with newly recorded material.
-- Internal synthesized capture: unchanged absolute address in the circular capture buffer.
-- Loaded file: unchanged absolute address in the loaded buffer.
-- Frozen live capture: look-back is anchored to the stopped write head, so navigation stays stable.
-
-The implementation mirrors the capture write head using an audio-rate Phasor driven by the same recordEnabled gate as RecordBuf. It stops during freeze or sample mode and resumes together with the recorder. The mirror is downsampled to control rate for GrainBuf position selection. A physical write-head readback is not exposed by RecordBuf; live audio tests must confirm that the two advance consistently across pause and resume transitions. Scan Hz defaults to 0 so that a nonmodulated look-back offset is stationary in time; modulation and scan remain additive offsets to the reference.
+Live audio input was removed: the instrument focuses on playing back long samples, tracks and stems. Position is an absolute address in the loaded file (or in the circular capture buffer used by the built-in test source). The server boots with zero hardware input channels. Scan Hz defaults to 0; modulation and scan are additive offsets.
 
 ### Device-independent performance controls
 

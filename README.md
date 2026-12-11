@@ -1,6 +1,6 @@
 # Erroneus
 
-An open-source experimental performance instrument written in SuperCollider. Erroneus is built for granular transformation, rhythmic manipulation, live capture, sample mangling, modulation, and productive musical accidents.
+An open-source experimental performance instrument written in SuperCollider. Erroneus is built for granular transformation, rhythmic manipulation, sample/stem playback, sample mangling, modulation, and productive musical accidents.
 
 **Status:** v0.6 stereo sample/stem experiment (pending CI and hardware listening). The earlier engine baseline was accepted after local audio, capture, sample and modulation checks on the Latitude 7300 (approximately 23% reported peak server CPU); reported peak rose toward 30% during subsequent clock experiments. The clock and new stereo transport still require hardware validation.
 
@@ -20,7 +20,7 @@ The instrument favors unexpected results that can be discovered, captured, and d
 6. For audio files, evaluate `erroneus-sample-gui.scd` (it loads `erroneus-waveform.scd` itself) to open the four-track sample manager with waveform displays.
 7. Stop using `~erroneusStop.value;`.
 
-No audio files required: each track has its own simple built-in source. You can switch a track to live stereo input with `~erroneusTracks[3].set(\sourceMode, 1);`.
+No audio files required: each track has its own simple built-in source.
 
 **Safety:** Start with low headphone/speaker volume. Feedback is clipped and limited, but the instrument is experimental.
 
@@ -28,7 +28,7 @@ No audio files required: each track has its own simple built-in source. You can 
 
 - Four independently controllable stereo-output tracks with eight-second mono circular capture buffers.
 - A shared server-side 4/4 musical clock (30–300 BPM) with opt-in synchronized grain triggering and common native-rate stem launch/reset.
-- Per-track full-file mono/stereo sample loading with a configurable session memory budget, paired stereo file buffers and preserved mono live capture.
+- Per-track full-file mono/stereo sample loading with a configurable session memory budget, paired stereo file buffers and a preserved mono capture buffer for the built-in test source.
 - Granular playback with position, scan speed, random drift, density, duration, and pitch.
 - An eight-mode per-track resonator bank, smooth distortion, and stereo reverb.
 - Filtered and bounded recirculation of processed audio into the recording buffer.
@@ -40,8 +40,8 @@ No audio files required: each track has its own simple built-in source. You can 
 | Parameter | Meaning |
 | --- | --- |
 | `freeze` | 1 stops recording, 0 resumes |
-| `position` | Live input capture: delay behind recording head (0 = recent, 0.5 = about 4 s ago); sample and internal synth capture: absolute buffer position. |
-| `scanHz` | Relative scan offset, in signed cycles per second. Default 0 holds a constant live-input look-back delay. |
+| `position` | Absolute position in the loaded file (or the capture buffer). |
+| `scanHz` | Relative scan offset, in signed cycles per second. Default 0 holds the position. |
 | `spray` | Random position drift as buffer fraction |
 | `density` | Average grains per second |
 | `grainDur` | Grain duration in seconds |
@@ -55,35 +55,18 @@ No audio files required: each track has its own simple built-in source. You can 
 | `feedback` | Bounded return level to the capture buffer |
 | `evolve` | Built-in random modulation depth |
 | `amp` | Per-track level |
-| `sourceMode` | 0 = synthesized internal source; 1 = live stereo input |
-| `inputGain` | Live-input gain only, 0–2×; default 0.25× (approximately -12 dB). Smoothed over 40 ms. |
 
 ## Main panel (all four tracks)
 
-`erroneus-main-gui.scd` opens a consolidated panel: one column per track (capture freeze, source, grain sync, reset, and all 16 sliders), with master BPM/transport and SILENCE ALL on top. The **Samples...** and **Modulation...** buttons open the existing sample and modulation dialogs. It keeps its own state, so it can run alongside or instead of `erroneus-gui.scd`, which is unchanged.
+`erroneus-main-gui.scd` opens a consolidated panel: one column per track (capture freeze, grain sync, reset, and all 15 sliders), with master BPM/transport and SILENCE ALL on top. The **Samples...** and **Modulation...** buttons open the existing sample and modulation dialogs. It keeps its own state, so it can run alongside or instead of `erroneus-gui.scd`, which is unchanged.
 
 ## Slider testing panel
 
-The optional `erroneus-gui.scd` opens a simple track-selectable control panel, no extra dependencies. It contains 16 continuously adjustable sliders with current numeric values, plus capture freeze, source selection, reset track, and SILENCE ALL buttons.
+The optional `erroneus-gui.scd` opens a simple track-selectable control panel, no extra dependencies. It contains 15 continuously adjustable sliders with current numeric values, plus capture freeze, reset track, and SILENCE ALL buttons.
 
 Choose a track with the top-left menu. Drag sliders and listen to whether changes feel smooth, stepped, or abrupt. The panel keeps separate parameter values for each track when you switch, but it **does not poll the server** for commands changed elsewhere, so it should be the sole control surface during a fluidity test.
 
 **Recommended listening sequence:** isolate grains with `ringMix = 0`, `drive = 0`, `feedback = 0`, `space = 0`, then sweep grain length, pitch, scan, and density. Add resonance, drive, and feedback back one at a time. The SILENCE ALL button sets all track levels and feedback to zero; Reset track restores initial levels and parameters for the selected track. Start at low monitoring volume.
-
-### Live input gain staging
-
-Each track now has its own **Input gain x** slider in `erroneus-gui.scd`. It applies **only to `SoundIn`**, before the live signal is blended with the internal source, recorded into the circular buffer, granulated, or sent through processing and feedback. It does **not** change the built-in synth level or the track's final `Level` control.
-
-- `0` mutes live input; `0.25` is the default (about -12 dB); `1.0` is unity; `2.0` is +6 dB.
-- A 40 ms server-side ramp avoids abrupt level changes when moving the slider.
-- Select **Source: Input**, start with Input gain at 0.25 or lower, and bring up the track level cautiously. Every track receives the same two hardware input channels, so assigning multiple tracks to live input adds their processed outputs together.
-- **Important:** this gain control cannot repair distortion that has already clipped at your audio interface's ADC or earlier in the OS audio path. If a quiet setting still sounds flattened or crunchy with `grainMix = 0`, `ringMix = 0`, `drive = 0`, `feedback = 0` and `space = 0`, reduce the hardware/OS input gain instead.
-
-Direct control example:
-
-```supercollider
-~erroneusTracks[0].set(\sourceMode, 1, \inputGain, 0.25);
-```
 
 ## Four-modulator system (v0.2 experiment)
 
@@ -150,17 +133,9 @@ Use **Launch loaded stems** in the sample panel or evaluate:
 
 **Memory note:** while replacing a sample, old and new buffers overlap temporarily, so a replacement near the memory limit may be rejected. Unload or raise the budget if sufficient physical RAM is available. This is an in-RAM instrument, not a disk-streaming stem player.
 
-### Position reference by source (v0.4 experiment)
+### Position reference
 
-- **Input + Capture:** Position is a look-back distance behind the continually advancing eight-second circular recording head. At Position 0.5, the granular reader targets about four seconds behind the latest recording. At Scan Hz 0, that time delay remains steady as new audio arrives.
-- **Synth + Capture:** Position remains an absolute fraction of the circular capture buffer, matching the original behavior.
-- **Loaded sample:** Position stays absolute within the loaded file, regardless of the Source button.
-- **Freeze:** Stops both buffer writing and the mirrored recording-head reference. Position then navigates the preserved audio relative to the frozen head.
-- **Scan and drift:** These still offset the granular read location. The default Scan Hz is now 0, rather than 0.015.
-
-Near Position 0, grains can collide with the active recording location and produce unstable fragments. The recording-head reference is derived from a separate audio-rate phasor using the identical run gate as RecordBuf, not by querying RecordBuf's internal cursor. Verify alignment, freeze behavior and source switching with real audio before treating it as sample-accurate.
-
-**Hands-on test:** Set Source to Input, Use capture, Scan Hz to 0, Position to 0.5, and Grain mix to 1; play a transient, then listen approximately four seconds later. Freeze and move Position to explore the held eight-second window. Repeat with a file and verify Position 0.5 finds its midpoint.
+Position is an absolute fraction of the loaded file (or of the eight-second built-in-source capture buffer when no file is loaded). Scan and drift offset it; Scan Hz defaults to 0. Freeze stops writing to the capture buffer.
 
 ### Performance input direction
 
@@ -233,7 +208,7 @@ Initial target: Dell Latitude 7300, 32 GB RAM, Linux, 48 kHz, 256-sample audio b
 
 ## What is not implemented yet
 
-Scene recall, modulation-to-modulation routing, cross-track sends, per-stage audio buses, persistent projects, and a production performance GUI. Live capture buffers remain mono even when audio inputs are stereo. Stereo file playback/granulation is experimental and unverified on hardware. The resonator bank has eight modes, not an S-4-equivalent spectral bank.
+Scene recall, modulation-to-modulation routing, cross-track sends, per-stage audio buses, persistent projects, and a production performance GUI. Stereo file playback/granulation is experimental and unverified on hardware. The resonator bank has eight modes, not an S-4-equivalent spectral bank.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for design principles and next steps.
 
