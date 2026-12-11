@@ -2,7 +2,7 @@
 
 ## Goal
 
-Erroneus should behave like an instrument, not an effects-rack preset: capture sound continuously, transform it, and selectively feed the resulting audio back into its own history. Gestures should be able to disturb a musical state and produce meaningful, sometimes unpredictable, consequences.
+Erroneus should behave like an instrument, not an effects-rack preset: manipulate loaded samples and stems, transform them through selectable engines, and explore feedback and internal sound history where musically useful. Gestures should be able to disturb a musical state and produce meaningful, sometimes unpredictable, consequences.
 
 The design borrows broad behaviors from the Torso S-4 while leaving routing, modulation, and algorithms open to new experiments.
 
@@ -40,7 +40,7 @@ Each of the four tracks is a separate instance of the same SynthDef, with its ow
 
 ## Near-term decisions
 
-1. Keep the first version monolithic until the combination of grain, resonance, and recirculation sounds worthwhile.
+1. The initial monolithic prototype established the sound; the next architectural milestone is modular track engines (see roadmap below).
 2. Separate the language-level SynthDef factory from server startup using `~erroneusMakeTrackDef`; this allows headless compilation tests without an audio device.
 3. Keep DSP on the server. In the SuperCollider prototype, manage buffers, scenes, MIDI/OSC, and persistence in `sclang`, but expose their behavior through a portable control contract rather than making `sclang` the permanent application runtime.
 4. Add buses and deterministic group ordering as soon as cross-track and per-stage routing enter the engine.
@@ -73,20 +73,70 @@ The preferred incremental route is a native desktop shell/controller (C++ with Q
 
 **Guiding rule:** A future native application may replace the GUI and controller, but should not have to rediscover the instrument's musical semantics or rewrite its working DSP merely to ship.
 
-## Near-term roadmap
+## Near-term roadmap (2026-12-11)
 
-- [ ] Verify headless SynthDef compilation in GitHub Actions
-- [ ] Listen and profile on a Latitude 7300; measure CPU and audio dropouts
-- [x] Add non-destructive mono/stereo sample loading with independent track buffers (v0.6; hardware validation pending)
-- [x] Add split-channel stereo file granulation (pending listening/CPU validation)
-- [x] Add waveform display, onset detection and multi-region selection for loaded samples (`erroneus-waveform.scd`; selection does not yet drive playback)
-- [ ] Add click-free sample switching, stereo-to-mono downmix and sample normalization
-- [x] Add a first-pass GUI panel for listening to parameter sweeps (not a production GUI)
-- [x] Introduce four per-track modulators with source/target/rate/depth routing
-- [ ] Evaluate modulation listening, CPU overhead, and control ranges on the Latitude
-- [ ] Add modulation-to-modulation routing or per-source envelopes based on listening
-- [ ] Introduce scenes, macros, and OSC/MIDI control
-- [ ] Explore safe cross-track sends and recursive spectral processing
+This roadmap supersedes the original linear hardware-controller milestones. Erroneus is a sample/stem manipulation instrument; live hardware input was removed in #31 and stereo live capture (#18) is no longer planned. The internal test source and capture history remain.
+
+### P0 — Establish a current performance baseline
+
+- [ ] Verify CI compilation, GUI smoke checks and offline sequence renders.
+- [ ] Validate four aligned stereo stems, native playback, clocked retriggering, tempo changes, pause/reset, region sequencing, modulation and granulation on the Latitude 7300 (#12, #13, #17).
+- [ ] Record sample rate, block/device buffer size, source lengths, average/peak CPU, xruns and audible artifacts for representative and stress cases. Compare with the historical 23–30% peak readings without treating them as controlled benchmarks.
+- [ ] Verify stereo separation and buffer replacement/unload. Per-file peak normalization (#30) is currently unconditional: it keeps left/right balance within a file but discards the relative levels of aligned stems. Make it optional (or session-wide) so stem balance can be preserved; treat this as a likely blocking regression for the stem workflow.
+- Exit: repeatable hardware baseline and identified blocking regressions, not merely a successful compile.
+
+### P1 — Modular track engines and canonical state
+
+- [ ] Give every track independently selectable buffer and granular engine slots, each with an Off option. These are musical roles, not restrictions on DSP technique.
+- [ ] Extract existing direct playback (including native stems, sync and retrigger), region sequencing and cloud granulation before adding major algorithms (#19).
+- [ ] Keep shared sample buffers, region/onset data, server-owned clock, downstream effects and modulation accessible to engines. Preserve existing parallel blend behavior initially; consider serial processing later.
+- [ ] Use replaceable DSP units and deterministic execution order; prefer separate SynthDefs/private buses where appropriate. Unselected engines should not consume their full DSP cost. Measure CPU and switching overhead; define safe transitions and crossfades, resource ownership and cleanup.
+- [ ] Establish stable engine IDs, engine-specific parameter metadata, normalized mappings, modulation targets, state notifications and a common command dispatcher (#14). Retain each engine's settings across switches; GUI, OSC and future hardware must use the same authoritative state.
+- [ ] Introduce minimal versioned project save/load for sample references, engine selections/settings, sequences, modulation and transport configuration. Do not persist runtime buffer, synth or bus IDs. Handle missing samples safely.
+- Exit: existing musical behaviors survive the refactor; four tracks can independently select engines; state and GUI agree; tests cover lifecycle, timing, switching and offline output. Compare CPU with P0.
+
+### P2 — Expand the engine library and visual feedback
+
+- [ ] First new engine: pitch-preserving granular stretch in the buffer slot, with independent pitch/speed, stereo coherence and optional clock alignment. Evaluate transient behavior and CPU; no specific algorithm is mandated.
+- [ ] Prototype algorithmic cutting/permutation (#22), periodic Impulse grain triggering (#32), and region-based granular scattering. Reuse DSP primitives where practical rather than duplicating algorithms by slot.
+- [ ] Complete onset editing, independent start/end snapping and region controls (#21); add engine-aware waveform overlays and actual server-derived playback/grain position telemetry (#23). Keep telemetry bounded and stop it when not needed.
+- [ ] Evaluate click-free source changes, retrigger fades, additional modulation routing and per-source envelopes according to listening results.
+
+### P3 — Scenes, interpolation and gestural chaos
+
+- [ ] Capture and recall A/B configurations; interpolate continuous values with appropriate scaling/smoothing and explicitly define discrete engine/region transitions (#16).
+- [ ] Explore sequence mutation, roll/rest distribution, probability, macros, bounded randomization and reversible gestures. Capture happy accidents without losing the source state.
+- [ ] Validate endpoints, state coherence and audio safety using mouse/keyboard first. MPD32 integration is not a prerequisite.
+
+### P4 — Physical performance interfaces
+
+- [ ] Develop mouse/keyboard gesture controls as the baseline; explore Wacom XY/pressure and recorded gestures.
+- [ ] Integrate MPD32 (#15), MIDI/NRPN and OSC through the shared command layer, including pickup, rate limiting, track selection and panic. Avoid device-specific DSP dependencies.
+
+### Deferred
+
+Native desktop packaging, external MIDI clock following, long-file streaming, spectral experiments, cross-track recursive routing and elaborate MIDI mapping UI remain future directions, not prerequisites for the core instrument.
+
+### Engine roles and initial roster
+
+The buffer slot concerns temporal organization and playback: playheads, regions, musical timelines and transformations of source material. Granular stretching belongs here when used to preserve or reshape that timeline. The granular slot concerns sonic reconstruction: grain clouds, texture, scattering and distribution, with or without a timeline. Either slot may use grain generation, windowing, overlap-add, interpolation or other shared DSP primitives.
+
+| Engine | Slot | Plan |
+| --- | --- | --- |
+| Off | Either | Disable slot |
+| Direct playback / stems / retrigger | Buffer | Extract existing |
+| Region sequencer | Buffer | Extract existing |
+| Grain cloud | Granular | Extract existing |
+| Granular stretch | Buffer | First new engine |
+| Algorithmic cutter | Buffer | Prototype |
+| Periodic granulation | Granular | Extend existing |
+| Region scatter | Granular | Prototype |
+
+Names and implementation boundaries are provisional. Avoid adding engines merely to fill the roster. Choose algorithms by musical usefulness, timing, stereo fidelity, CPU and maintainability.
+
+### Issue reconciliation
+
+#12 and #13 remain open for hardware validation, #17 for profiling. #19 and #14 cover the foundation of the engine/state refactor; #21, #22, #23 and #32 remain relevant to engine expansion and sample interaction. #16 no longer depends on #15 in this roadmap. #18 was closed as not planned. Existing issue text may retain historical dependencies until reconciled; this roadmap is the intended priority order.
 
 ## Control fluidity experiments
 
@@ -142,7 +192,7 @@ stems, not beat quantization of arbitrary future track switching.
 **Waveform and onsets.** `erroneus-waveform.scd` analyzes each loaded file in `sclang` with `SoundFile` (chunked on AppClock; no server involvement) into a four-level min/max peak pyramid of the mono mix (32, 256, 2048 and 16384 frames per bin; drawing picks the coarsest level with at least one bin per pixel, and zooming past 32 frames per pixel reads the visible raw samples from disk and caches them) and a log-energy flux curve (dB rise per 512-frame hop). Onsets are local maxima of that curve above an adaptive threshold (local mean + k × deviation, k set by the sensitivity slider), at least 60 ms apart; positions are hop-resolution (~12 ms at 44.1 kHz) and fall on the hop containing the attack. This is an energy detector: it handles percussive material well and will miss soft or pitched, overlapping attacks. Regions are the spans between `0`, the onsets and the file length; the selection is a set of region indices, exposed as frame spans. Analysis is keyed by session, load generation and path, so replaced or unloaded samples discard their entry and late results are ignored.
 
 **Limitations:** in-RAM audio only (no disk streaming), no crossfaded
-source changes, no normalization, no persistent file references, no
+source changes, no persistent file references, no
 pitch-preserving time stretching. The 2^24-frame guard prevents unsafe
 long-file reads but rejects files longer than about 5m50s at 48 kHz.
 For synchronized looping the source files should be aligned and the
@@ -195,4 +245,4 @@ The CI check compiles the actual SynthDef with `.asBytes`, which catches languag
 
 Playback lives in the track SynthDef and is off by default (`seqOn = 0` leaves all existing paths untouched). Two fixed-size buffers carry the sequence: ascending hit times in beats (row 0 is a silent sentinel at -1), and 8 floats per hit (start/end fraction, tail beats, amp, pitch ratio, slot length, region flag). The synth advances its own sequence position from the increments of the shared 64-beat phase, so any sequence length loops cleanly and follows pause, tempo and reset. A hit latches its row, then plays the region at its own rate for min(region, slot), or region + tail when a tail is set; the granular layer scans from the same region start. A later hit retriggers the voice (monophonic per track). Requires a loaded sample (sample mode). `tests/sequence-render.scd` renders the synth offline with scsynth and checks timing, rests, loop, tail and roll decay.
 
-Limits for now: at most 1023 hits per sequence (extra roll hits are dropped); retriggering a still-sounding hit has no crossfade; the sequence window and the on/off control are not built yet.
+Limits for now: at most 1023 hits per sequence (extra roll hits are dropped); retriggering a still-sounding hit has no crossfade.
