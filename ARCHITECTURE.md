@@ -2,7 +2,7 @@
 
 ## Goal
 
-Erroneus should behave like an instrument, not an effects-rack preset: manipulate loaded samples and stems, transform them through selectable engines, and explore feedback and internal sound history where musically useful. Gestures should be able to disturb a musical state and produce meaningful, sometimes unpredictable, consequences.
+Erroneus should behave like an instrument, not an effects-rack preset: combine and manipulate four independently chosen audio files through selectable engines, and explore feedback and internal sound history where musically useful. Gestures should be able to disturb a musical state and produce meaningful, sometimes unpredictable, consequences.
 
 The design borrows broad behaviors from the Torso S-4 while leaving routing, modulation, and algorithms open to new experiments.
 
@@ -34,7 +34,7 @@ Each of the four tracks is a separate instance of the same SynthDef, with its ow
 ## Emerging design principles
 
 - Keep tempo synchronization optional: stable pulse, independently modulated timelines, and fully free-running behavior must coexist.
-- Support mono or stereo samples and synchronized native-rate stereo stems without making stem remixing the only workflow.
+- Support four independent mono or stereo sources with different durations, source tempos and musical structures. Let each track run freely or follow the common musical clock. Support aligned stereo stem remixing as a secondary workflow.
 - Treat A/B configuration interpolation as a primary performance gesture, not an afterthought.
 - Preserve audio safety and the ability to capture happy accidents while allowing unpredictable musical results.
 
@@ -75,31 +75,32 @@ The preferred incremental route is a native desktop shell/controller (C++ with Q
 
 ## Near-term roadmap (2026-12-11)
 
-This roadmap supersedes the original linear hardware-controller milestones. Erroneus is a sample/stem manipulation instrument; live hardware input was removed in #31 and stereo live capture (#18) is no longer planned. The internal test source and capture history remain.
+This roadmap supersedes the original linear hardware-controller milestones. Erroneus is a four-track sample manipulation instrument. The primary workflow combines unrelated audio files into new musical structures; synchronized playback of aligned stems is a secondary use case. Live hardware input was removed in #31 and stereo live capture (#18) is no longer planned. The internal test source and capture history remain.
 
 ### P0 — Establish a current performance baseline
 
-- [ ] Verify CI compilation, GUI smoke checks and offline sequence renders.
-- [ ] Validate four aligned stereo stems, native playback, clocked retriggering, tempo changes, pause/reset, region sequencing, modulation and granulation on the Latitude 7300 (#12, #13, #17).
+- [x] Verify CI compilation, GUI smoke checks and offline sequence renders ([baseline run on main](https://github.com/drichert/erroneus/actions/runs/48834579743)).
+- [ ] Validate four unrelated audio files of different durations and musical content on the Latitude 7300 (#12, #13, #17). Exercise free and native playback, clocked resampling/retriggering, mixed per-track timing modes, tempo changes, pause/reset, region sequencing, modulation and granulation.
 - [ ] Record sample rate, block/device buffer size, source lengths, average/peak CPU, xruns and audible artifacts for representative and stress cases. Compare with the historical 23–30% peak readings without treating them as controlled benchmarks.
-- [ ] Verify stereo separation and buffer replacement/unload. Per-file peak normalization (#30) is currently unconditional: it keeps left/right balance within a file but discards the relative levels of aligned stems. Make it optional (or session-wide) so stem balance can be preserved; treat this as a likely blocking regression for the stem workflow.
+- [ ] Verify stereo separation, per-file normalization, original-level loading, and replacement/unload while other tracks play. Check aligned stem launch and relative balance when suitable stems are available; that secondary workflow is not required to establish the independent-source baseline.
 - Exit: repeatable hardware baseline and identified blocking regressions, not merely a successful compile.
 
 ### P1 — Modular track engines and canonical state
 
 - [ ] Give every track independently selectable buffer and granular engine slots, each with an Off option. These are musical roles, not restrictions on DSP technique.
-- [ ] Extract existing direct playback (including native stems, sync and retrigger), region sequencing and cloud granulation before adding major algorithms (#19).
+- [ ] Extract existing direct playback (free, native, sync and retrigger), region sequencing and cloud granulation before adding major algorithms (#19).
 - [ ] Keep shared sample buffers, region/onset data, server-owned clock, downstream effects and modulation accessible to engines. Preserve existing parallel blend behavior initially; consider serial processing later.
 - [ ] Use replaceable DSP units and deterministic execution order; prefer separate SynthDefs/private buses where appropriate. Unselected engines should not consume their full DSP cost. Measure CPU and switching overhead; define safe transitions and crossfades, resource ownership and cleanup.
 - [ ] Establish stable engine IDs, engine-specific parameter metadata, normalized mappings, modulation targets, state notifications and a common command dispatcher (#14). Retain each engine's settings across switches; GUI, OSC and future hardware must use the same authoritative state.
 - [ ] Introduce minimal versioned project save/load for sample references, engine selections/settings, sequences, modulation and transport configuration. Do not persist runtime buffer, synth or bus IDs. Handle missing samples safely.
 - Exit: existing musical behaviors survive the refactor; four tracks can independently select engines; state and GUI agree; tests cover lifecycle, timing, switching and offline output. Compare CPU with P0.
 
-### P2 — Expand the engine library and visual feedback
+### P2 — Independent sample timing and transformation
 
-- [ ] First new engine: pitch-preserving granular stretch in the buffer slot, with independent pitch/speed, stereo coherence and optional clock alignment. Evaluate transient behavior and CPU; no specific algorithm is mandated.
-- [ ] Prototype algorithmic cutting/permutation (#22), periodic Impulse grain triggering (#32), and region-based granular scattering. Reuse DSP primitives where practical rather than duplicating algorithms by slot.
 - [ ] Complete onset editing, independent start/end snapping and region controls (#21); add engine-aware waveform overlays and actual server-derived playback/grain position telemetry (#23). Keep telemetry bounded and stop it when not needed.
+- [ ] Make each track’s musical length and clock relationship independent of the other sources. Support free-running material, manually chosen loop/region beat lengths, and clocked launches/retriggers. A source tempo or beat count can inform alignment where known; unrelated and non-rhythmic files must also work.
+- [ ] First new engine: pitch-preserving granular stretch in the buffer slot, with independent pitch/speed, stereo coherence and optional clock alignment. Evaluate transient behavior and CPU using sources with different tempos and lengths; no specific algorithm is mandated.
+- [ ] Prototype algorithmic cutting/permutation (#22), periodic Impulse grain triggering (#32), and region-based granular scattering. Reuse DSP primitives where practical.
 - [ ] Evaluate click-free source changes, retrigger fades, additional modulation routing and per-source envelopes according to listening results.
 
 ### P3 — Scenes, interpolation and gestural chaos
@@ -124,7 +125,7 @@ The buffer slot concerns temporal organization and playback: playheads, regions,
 | Engine | Slot | Plan |
 | --- | --- | --- |
 | Off | Either | Disable slot |
-| Direct playback / stems / retrigger | Buffer | Extract existing |
+| Direct playback / native / sync / retrigger | Buffer | Extract existing |
 | Region sequencer | Buffer | Extract existing |
 | Grain cloud | Granular | Extract existing |
 | Granular stretch | Buffer | First new engine |
@@ -195,10 +196,10 @@ stems, not beat quantization of arbitrary future track switching.
 source changes, no persistent file references, no
 pitch-preserving time stretching. The 2^24-frame guard prevents unsafe
 long-file reads but rejects files longer than about 5m50s at 48 kHz.
-For synchronized looping the source files should be aligned and the
+For aligned stem remixing the source files should be aligned and the
 same length: their independent full-length loops repeat on each
 file's own boundary. Hardware listening, GUI responsiveness,
-stereo separation, rapid reload/unload and four-stem CPU remain to be
+stereo separation, rapid reload/unload and four-track CPU remain to be
 verified on the Latitude 7300. See issue #17 for controlled profiling.
 
 ## Position reference
