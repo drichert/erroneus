@@ -42,6 +42,26 @@ jobs:
             echo "SuperCollider waveform test reported an error"
             exit 1
           fi
+      - name: Test step sequence model
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 60s xvfb-run -a sclang -D tests/sequence.scd 2>&1 | tee /tmp/erroneus-sc-sequence.log
+          grep -q "ERRONEUS_SEQUENCE_TEST_OK" /tmp/erroneus-sc-sequence.log
+          if grep -q "ERROR:" /tmp/erroneus-sc-sequence.log; then
+            echo "SuperCollider sequence test reported an error"
+            exit 1
+          fi
+      - name: Render step sequence playback offline
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 180s xvfb-run -a sclang -D tests/sequence-render.scd 2>&1 | tee /tmp/erroneus-sc-seqrender.log
+          grep -q "ERRONEUS_SEQUENCE_RENDER_OK" /tmp/erroneus-sc-seqrender.log
+          if grep -q "ERROR:" /tmp/erroneus-sc-seqrender.log; then
+            echo "SuperCollider sequence render test reported an error"
+            exit 1
+          fi
       - name: Smoke-test Qt slider GUI with virtual display
         shell: bash
         run: |
@@ -51,6 +71,7 @@ jobs:
           grep -q "ERRONEUS_MAIN_GUI_SMOKE_OK" /tmp/erroneus-sc-gui.log
           grep -q "ERRONEUS_MOD_GUI_SMOKE_OK" /tmp/erroneus-sc-gui.log
           grep -q "ERRONEUS_SAMPLE_GUI_SMOKE_OK" /tmp/erroneus-sc-gui.log
+          grep -q "ERRONEUS_SEQ_GUI_SMOKE_OK" /tmp/erroneus-sc-gui.log
           if grep -q "ERROR:" /tmp/erroneus-sc-gui.log; then
             echo "SuperCollider GUI test reported an error"
             exit 1

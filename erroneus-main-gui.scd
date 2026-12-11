@@ -4,6 +4,36 @@
 // Start erroneus-v0.scd first. For headless parsing: ~erroneusMainGuiCompileOnly = true.
 
 (
+// Load the dialog modules (Samples, Modulation, Sequencer) from this file's folder
+// if they are not loaded yet, without opening them. Evaluate this file from a
+// saved document so its folder is known; otherwise evaluate those files directly.
+~erroneusMainLoadModule = { |openFunc, file, flagName|
+    var dir, saved;
+    if(openFunc.isNil, {
+        dir = thisProcess.nowExecutingPath;
+        if(dir.isNil, {
+            ("Cannot locate " ++ file ++ " (save and evaluate this file from the IDE, or evaluate " ++ file ++ " directly).").warn;
+        }, {
+            saved = currentEnvironment[flagName];
+            currentEnvironment[flagName] = true;
+            try({ thisProcess.interpreter.executeFile(dir.dirname +/+ file); }, { |e|
+                ("Could not load " ++ file ++ ": " ++ e.errorString).warn;
+            });
+            currentEnvironment[flagName] = saved;
+        });
+    });
+};
+~erroneusMainLoadModule.value(~erroneusOpenSampleGUI, "erroneus-sample-gui.scd", \erroneusSampleGuiCompileOnly);
+~erroneusMainLoadModule.value(~erroneusOpenModGUI, "erroneus-mod-gui.scd", \erroneusModGuiCompileOnly);
+~erroneusMainLoadModule.value(~erroneusOpenSeqGUI, "erroneus-sequence-gui.scd", \erroneusSeqGuiCompileOnly);
+
+// Open a dialog by name; say so when it is unavailable instead of doing nothing.
+~erroneusMainOpenDialog = { |openFunc, name|
+    if(openFunc.isNil, {
+        (name ++ " window is not loaded. Evaluate its .scd file once, or re-evaluate erroneus-main-gui.scd from a saved document.").warn;
+    }, { openFunc.value; });
+};
+
 ~erroneusMainSpecs = [
     // key, label, min, max, warp, initial
     [\amp,       "Level",        0.0,     0.25, \lin, 0.115],
@@ -141,31 +171,34 @@
             ~erroneusMainWindow = window;
 
             // Top bar: dialogs, master clock, global actions.
-            Button(window, Rect(left, 12, 120, 28))
+            Button(window, Rect(left, 12, 100, 28))
                 .states_([["Samples..."]])
-                .action_({ ~erroneusOpenSampleGUI.value; });
-            Button(window, Rect(left + 128, 12, 120, 28))
+                .action_({ ~erroneusMainOpenDialog.value(~erroneusOpenSampleGUI, "Samples"); });
+            Button(window, Rect(left + 104, 12, 100, 28))
                 .states_([["Modulation..."]])
-                .action_({ ~erroneusOpenModGUI.value; });
+                .action_({ ~erroneusMainOpenDialog.value(~erroneusOpenModGUI, "Modulation"); });
+            Button(window, Rect(left + 208, 12, 100, 28))
+                .states_([["Sequencer..."]])
+                .action_({ ~erroneusMainOpenDialog.value(~erroneusOpenSeqGUI, "Sequencer"); });
 
-            StaticText(window, Rect(left + 270, 14, 80, 24)).string_("Master BPM");
-            ~erroneusMainTempoBox = NumberBox(window, Rect(left + 352, 14, 70, 24))
+            StaticText(window, Rect(left + 330, 14, 80, 24)).string_("Master BPM");
+            ~erroneusMainTempoBox = NumberBox(window, Rect(left + 412, 14, 70, 24))
                 .clipLo_(30).clipHi_(300).step_(0.1).decimals_(1)
                 .action_({ |box|
                     ~erroneusSetTempo.value(box.value);
                     ~erroneusMainRefreshTransport.value;
                 });
-            ~erroneusMainTempoSlider = Slider(window, Rect(left + 430, 16, 170, 20))
+            ~erroneusMainTempoSlider = Slider(window, Rect(left + 490, 16, 170, 20))
                 .action_({ |widget|
                     var bpm;
                     bpm = ~erroneusMainTempoSpec.map(widget.value);
                     ~erroneusSetTempo.value(bpm);
                     ~erroneusMainTempoBox.value_(bpm);
                 });
-            ~erroneusMainTransportButton = Button(window, Rect(left + 610, 12, 110, 28))
+            ~erroneusMainTransportButton = Button(window, Rect(left + 670, 12, 110, 28))
                 .states_([["Pause clock"], ["Resume clock"]])
                 .action_({ |button| ~erroneusSetClockRunning.value(1 - button.value); });
-            Button(window, Rect(left + 728, 12, 100, 28))
+            Button(window, Rect(left + 788, 12, 100, 28))
                 .states_([["Reset clock"]])
                 .action_({ ~erroneusResetClock.value; });
 

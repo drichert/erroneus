@@ -19,6 +19,16 @@ if(~erroneusWaveformSync.isNil and: { thisProcess.nowExecutingPath.notNil }, {
     );
 });
 
+// The step sequence follows each track's region selection.
+if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
+    thisProcess.interpreter.executeFile(
+        thisProcess.nowExecutingPath.dirname +/+ "erroneus-sequence.scd"
+    );
+});
+~erroneusSeqFollow = { |track|
+    if(~erroneusSeqSyncTrack.notNil, { ~erroneusSeqSyncTrack.value(track); });
+};
+
 ~erroneusWaveformColors = (
     background: Color.new255(24, 26, 30),
     wave: Color.new255(110, 190, 230),
@@ -124,6 +134,7 @@ if(~erroneusWaveformSync.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             { (mods & QKeyModifiers.shift) != 0 or: { mods.isShift } } { \extend }
             { \replace };
         ~erroneusWaveformSelect.value(entry, index, mode);
+        ~erroneusSeqFollow.value(track);
         ~erroneusWaveformRefresh.value(track);
     });
 };
@@ -302,6 +313,7 @@ if(~erroneusWaveformSync.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                             entry[\sensitivity] = slider.value;
                             ~erroneusWaveformRecompute.value(entry);
                             if(~erroneusApplySnap.notNil, { ~erroneusApplySnap.value(index); });
+                            ~erroneusSeqFollow.value(index);
                             ~erroneusWaveformRefresh.value(index);
                         });
                     });
@@ -320,6 +332,7 @@ if(~erroneusWaveformSync.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                         var entry = ~erroneusWaveforms[index];
                         if(entry.notNil and: { entry[\status] == \ready }, {
                             ~erroneusWaveformSelectAll.value(entry);
+                            ~erroneusSeqFollow.value(index);
                             ~erroneusWaveformRefresh.value(index);
                         });
                     });
@@ -329,6 +342,7 @@ if(~erroneusWaveformSync.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                         var entry = ~erroneusWaveforms[index];
                         if(entry.notNil, {
                             ~erroneusWaveformClearSelection.value(entry);
+                            ~erroneusSeqFollow.value(index);
                             ~erroneusWaveformRefresh.value(index);
                         });
                     });

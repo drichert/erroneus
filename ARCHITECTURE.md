@@ -203,3 +203,11 @@ The headless compiler and pure math reference test cover graph construction, com
 ## Testing strategy
 
 The CI check compiles the actual SynthDef with `.asBytes`, which catches language parsing and SynthDef graph construction errors. Since CI has no reliable audio device, real-time signal behavior and audible feedback stability must be checked separately on a configured SuperCollider server.
+
+## Step sequencer (in progress)
+
+`erroneus-sequence.scd` is the sclang side: a per-track data model (`tests/sequence.scd`) and the upload of its compiled hits. Steps are regions (identified by their frame span, not index), rests and duplicates; each step has a tail and an optional roll (repeat rate above the step rate, ramp, jitter, chance, decay, pitch, seeded). Selection sync inserts new regions beside their time neighbours and never undoes manual edits; deleting a still-selected region suppresses it until restored. Every edit is one undo step and re-pushes the track's tables.
+
+Playback lives in the track SynthDef and is off by default (`seqOn = 0` leaves all existing paths untouched). Two fixed-size buffers carry the sequence: ascending hit times in beats (row 0 is a silent sentinel at -1), and 8 floats per hit (start/end fraction, tail beats, amp, pitch ratio, slot length, region flag). The synth advances its own sequence position from the increments of the shared 64-beat phase, so any sequence length loops cleanly and follows pause, tempo and reset. A hit latches its row, then plays the region at its own rate for min(region, slot), or region + tail when a tail is set; the granular layer scans from the same region start. A later hit retriggers the voice (monophonic per track). Requires a loaded sample (sample mode). `tests/sequence-render.scd` renders the synth offline with scsynth and checks timing, rests, loop, tail and roll decay.
+
+Limits for now: at most 1023 hits per sequence (extra roll hits are dropped); retriggering a still-sounding hit has no crossfade; the sequence window and the on/off control are not built yet.
