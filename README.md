@@ -2,11 +2,13 @@
 
 An open-source experimental performance instrument written in SuperCollider. Erroneus is built for granular transformation, rhythmic manipulation, sample/stem playback, sample mangling, modulation, and productive musical accidents.
 
-**Status:** sample/stem instrument prototype with stereo stems, a shared clock, modulation, waveform/onset analysis and a per-track step sequencer; live hardware input has been removed (#31). Hardware listening and profiling are pending (see the roadmap in `ARCHITECTURE.md`). The earlier engine baseline was accepted after local audio, capture, sample and modulation checks on the Latitude 7300 (approximately 23% reported peak server CPU); reported peak rose toward 30% during subsequent clock experiments. The clock and new stereo transport still require hardware validation.
+**Status:** four-track sample instrument prototype with independent stereo sample sources, a shared clock, modulation, waveform/onset analysis and a per-track step sequencer; live hardware input has been removed (#31). Hardware listening and profiling are pending (see the roadmap in `ARCHITECTURE.md`). The earlier engine baseline was accepted after local audio, capture, sample and modulation checks on the Latitude 7300 (approximately 23% reported peak server CPU); reported peak rose toward 30% during subsequent clock experiments. The clock and new stereo transport still require hardware validation.
 
 ## Design direction
 
 Erroneus explores **gesturally induced chaos**: musical structures that arise through the interaction of audio, modulation, feedback, and performance gestures. Stereo sample channels, native-rate stem launching and beat synchronization are now experimental features. Pitch-preserving time stretching, glitch-heavy cutting engines and radical A/B configuration interpolation remain design goals.
+
+The primary workflow combines four independently chosen audio files, potentially with different lengths, tempos and musical content. Each track can run freely or relate to a shared clock. Aligned stem remixing is a secondary workflow.
 
 The instrument favors unexpected results that can be discovered, captured, and developed. It is not intended as a clone of any particular hardware sampler.
 
@@ -111,17 +113,17 @@ Open `erroneus-sample-gui.scd` after starting the engine. Each track has **Load 
 - Loading is asynchronous. Stereo channel buffers are installed together after both complete. A superseded load cannot replace the latest file; retired buffers are released only after server synchronization.
 - Selecting Sample lets direct playback and grain processing use the file; selecting Capture restores the preserved eight-second **mono** ring buffer. Writing into capture is paused while a sample plays and resumes on return when freeze is off. Feedback still downmixes to mono for capture.
 - Source replacement and mode changes are not crossfaded or quantized yet, so clicks remain possible. No persistence or disk streaming yet.
-- Files load at their recorded levels by default, preserving the mix between aligned stems. For individual samples, enable **Peak-normalize future loads** in the sample manager or call `~erroneusLoadSample.value(track, path, true)`. Normalization applies one gain across both channels on each new load. Reload a file to change its gain policy.
+- Individual files are peak-normalized by default, using one gain across both channels. To preserve recorded levels (including the balance of aligned stems), select **Load at original level** in the sample manager or call `~erroneusLoadSample.value(track, path, false)`. The setting applies to future loads; reload a file to change its gain policy.
 
 **Stem mode** plays the entire file at its original pitch and speed, with the same server-side downbeat across all tracks. It loops at the original file length rather than at the clock's 64-beat cycle. Pause holds its playhead, resume continues, and Reset clock returns all stems to frame zero. Importantly, different-length stem files will eventually drift apart after their respective loop boundaries; use aligned, equal-length exports for full-track remixes.
 
 Use **Launch loaded stems** in the sample panel or evaluate:
 
 ```supercollider
-~erroneusLoadSample.value(0, "/absolute/path/to/drums.wav");
-~erroneusLoadSample.value(1, "/absolute/path/to/bass.wav");
-~erroneusLoadSample.value(2, "/absolute/path/to/vocals.wav");
-~erroneusLoadSample.value(3, "/absolute/path/to/music.wav");
+~erroneusLoadSample.value(0, "/absolute/path/to/drums.wav", false);
+~erroneusLoadSample.value(1, "/absolute/path/to/bass.wav", false);
+~erroneusLoadSample.value(2, "/absolute/path/to/vocals.wav", false);
+~erroneusLoadSample.value(3, "/absolute/path/to/music.wav", false);
 // After all four show Sample loaded:
 ~erroneusLaunchStems.value; // Select Stem for loaded tracks + shared reset
 ~erroneusSetClockRunning.value(0); // Hold all stem playheads

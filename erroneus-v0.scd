@@ -577,7 +577,7 @@
 // Load the *whole* file or reject it explicitly. Never silently truncate.
 // Reserve memory before requesting asynchronous reads, including overlap
 // with other pending/retiring buffers. Mono uses one buffer, stereo uses two.
-~erroneusLoadSample = { |track, path, normalize = false|
+~erroneusLoadSample = { |track, path, normalize = true|
     var soundFile, frames, channels, bytes, maxBytes, generation, session, filePath, peaks;
     if(~erroneusSampleValidTrack.value(track).not, {
         "Start Erroneus before loading samples; track must be 0-3.".warn;

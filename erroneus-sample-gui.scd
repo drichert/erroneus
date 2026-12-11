@@ -249,7 +249,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             heading.font_(Font.default.boldVariant);
 
             normalizeLoads = Button(window, Rect(700, 12, 245, 27))
-                .states_([["Load at original level"], ["Peak-normalize future loads"]]);
+                .states_([["Peak-normalize future loads"], ["Load at original level"]]);
 
             labels = Array.newClear(4);
             ~erroneusSamplePlaybackMenus = Array.newClear(4);
@@ -269,7 +269,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 loadButton.states_([["Load file..."]]);
                 loadButton.action_({
                     Dialog.openPanel({ |selectedPath|
-                        ~erroneusLoadSample.value(index, selectedPath, normalizeLoads.value == 1);
+                        ~erroneusLoadSample.value(index, selectedPath, normalizeLoads.value == 0);
                     });
                 });
 
