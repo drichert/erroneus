@@ -30,7 +30,6 @@
     values[\root] = [55.0, 80.0, 135.0, 220.0][trackIndex];
     values[\density] = [12.0, 16.0, 10.0, 19.0][trackIndex];
     values[\pitch] = [1.0, 0.5, 1.5, -0.75][trackIndex];
-    values[\freeze] = 0;
     values
 };
 
@@ -73,12 +72,11 @@
         row[1].value_(row[3].unmap(value).clip(0.0, 1.0));
         row[2].string_(value.round(0.001).asString);
     });
-    ~erroneusGuiFreezeButton.value_(trackValues[\freeze].asInteger);
     ~erroneusGuiRefreshGrainSync.value;
 };
 
 ~erroneusOpenGUI = {
-    var window, trackSelector, freezeButton, resetButton;
+    var window, trackSelector, resetButton;
     var silenceButton, title, footer, rows, rowFactory, syncMenu, syncStatus;
     var tempoBox, transportButton;
 
@@ -121,16 +119,7 @@
             trackSelector.items_(["Track 1", "Track 2", "Track 3", "Track 4"]);
             trackSelector.value_(0);
 
-            freezeButton = Button(window, Rect(218, 77, 150, 24));
-            freezeButton.states_([
-                ["Capture: ON"],
-                ["Capture: FROZEN"]
-            ]);
-            freezeButton.action_({ |button|
-                ~erroneusGuiSet.value(\freeze, button.value);
-            });
-
-            resetButton = Button(window, Rect(540, 77, 112, 24));
+            resetButton = Button(window, Rect(218, 77, 112, 24));
             resetButton.states_([["Reset track"]]);
             resetButton.action_({
                 var i;
@@ -139,6 +128,7 @@
                 ~erroneusGuiValues[i].keysValuesDo({ |key, value|
                     ~erroneusTracks[i].set(key, value);
                 });
+                ~erroneusTracks[i].set(\freeze, 0);
                 ~erroneusSetTrackDivision.value(i, 0);
                 ~erroneusGuiRefresh.value;
             });
@@ -189,12 +179,11 @@
             footer = StaticText(window, Rect(18, 661, 755, 61));
             footer.string_(
                 "Position = absolute location in the loaded file / capture buffer.\n"
-                ++ "Scan Hz 0 holds that position; Freeze holds the capture buffer.\n"
+                ++ "Scan Hz 0 holds that position.\n"
                 ++ "SILENCE ALL mutes every track; values here reflect panel changes only."
             );
 
             ~erroneusGuiRows = rows;
-            ~erroneusGuiFreezeButton = freezeButton;
 
             trackSelector.action_({ |widget|
                 ~erroneusGuiSelectedTrack = widget.value;
@@ -207,7 +196,6 @@
                 ~erroneusGuiTransportButton = nil;
                 ~erroneusGuiGrainSyncMenu = nil;
                 ~erroneusGuiGrainSyncStatus = nil;
-                ~erroneusGuiFreezeButton = nil;
             });
             ~erroneusGuiRefresh.value;
             ~erroneusGuiRefreshTransport.value;
