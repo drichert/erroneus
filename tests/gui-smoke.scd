@@ -20,7 +20,7 @@ if(~erroneusOpenGUI.isNil, {
 }, {
     ~erroneusTracks = [nil, nil, nil, nil];
     ~erroneusTrackDivisions = [0, 4, 0, 0];
-    AppClock.sched(0.1, {
+    AppClock.sched(0.1, Routine({
         var status = 0;
         try({
             ~erroneusOpenGUI.value;
@@ -121,6 +121,8 @@ if(~erroneusOpenGUI.isNil, {
             });
             "ERRONEUS_MAIN_GUI_SMOKE_OK".postln;
             ~erroneusMainWindow.close;
+            // Allow the Qt close event to run the subscription cleanup.
+            0.05.wait;
             if(~erroneusMeterClients.size != 1 or: { ~erroneusMeterReply.isNil }, {
                 Error("Closing main panel must retain the track panel subscription").throw;
             });
@@ -233,6 +235,7 @@ if(~erroneusOpenGUI.isNil, {
             ~erroneusModWindow.close;
             "ERRONEUS_GUI_SMOKE_OK".postln;
             ~erroneusGuiWindow.close;
+            0.05.wait;
             if(~erroneusMeterClients.size != 0 or: { ~erroneusMeterReply.notNil }, {
                 Error("Meters must unsubscribe when the final panel closes").throw;
             });
@@ -243,6 +246,6 @@ if(~erroneusOpenGUI.isNil, {
         });
         status.exit;
         nil;
-    });
+    }));
 });
 )
