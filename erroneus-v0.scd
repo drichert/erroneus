@@ -48,6 +48,7 @@
     if(bpm.isNumber and: { (bpm >= 30) and: { bpm <= 300 } }, {
         ~erroneusBPM = bpm;
         if(~erroneusClock.notNil, { ~erroneusClock.set(\bpm, bpm); });
+        if(~erroneusTracks.notNil, { ~erroneusTracks.do({ |t| t.set(\bpm, bpm); }); });
         ~erroneusNotifyTransport.value;
     }, {
         "Erroneus BPM must be between 30 and 300.".warn;
@@ -150,7 +151,8 @@
          mod1Wave = 0, mod1Target = 0, mod1Rate = 0.12, mod1Depth = 0, mod1SyncDivision = 0,
          mod2Wave = 2, mod2Target = 0, mod2Rate = 0.30, mod2Depth = 0, mod2SyncDivision = 0,
          mod3Wave = 3, mod3Target = 0, mod3Rate = 0.60, mod3Depth = 0, mod3SyncDivision = 0,
-         mod4Wave = 4, mod4Target = 0, mod4Rate = 1.00, mod4Depth = 0, mod4SyncDivision = 0|
+         mod4Wave = 4, mod4Target = 0, mod4Rate = 1.00, mod4Depth = 0, mod4SyncDivision = 0,
+         seqOn = 0, seqTimeBuf = 0, seqParamBuf = 0, seqBeats = 4, bpm = 120|
 
         var base, internal, external, material, captureMaterial, sampleDirect;
         var captureGrains, sampleGrains, stemFrame, readFrame;
@@ -166,6 +168,9 @@
         var effectiveDuration, effectivePitch, effectiveGrainMix;
         var effectiveRingMix, effectiveRoot, effectiveRingTime;
         var effectiveDrive, effectiveSpace, effectiveFeedback;
+        var seqActive, seqBeatNow, seqDelta, seqResync, seqPos, seqIdx, seqTrig, seqRow, seqRatio;
+        var seqElapsed, seqSecsPerBeat, seqRegionSecs, seqGateSecs, seqRawFrame, seqGate;
+        var seqEnv, seqFrame, seqGrainRatio;
 
         // All four tracks read a single server-owned phase timeline.
         // Ordered clock node supplies current-block samples on these buses.
@@ -297,6 +302,61 @@
             samplePhase, syncedFrame, retriggerFrame.clip(0, sampleFrames - 1),
             stemFrame
         ]);
+        // Step sequencer voice. With ~erroneusSequencerInSynth = false the SynthDef is
+        // built without any sequencer UGens (an A/B switch for CPU comparisons).
+        // Otherwise seqOn = 0 leaves every path below untouched.
+        // seqTimeBuf holds ascending hit times in beats, with row 0 a silent
+        // sentinel at -1. seqParamBuf holds 8 floats per row:
+        //   0 startFrac  1 endFrac  2 tailBeats  3 amp  4 ratio  5 slotBeats  6 isRegion
+        // Position and row lookup run at control rate, so hit timing is block
+        // accurate at about 1.3 ms. Only the playhead and envelope are audio rate.
+        // The position follows the shared 64-beat phase by its increments, so any
+        // sequence length loops cleanly, and pauses and resets with the transport.
+        if(~erroneusSequencerInSynth != false, {
+            seqActive = seqOn.clip(0, 1) * sampleOn;
+            seqBeatNow = A2K.kr(clockSignals[4]);
+            seqDelta = (seqBeatNow - Delay1.kr(seqBeatNow)).wrap(-32, 32) * (1 - clockReset);
+            // Resync on transport reset, on enable or length change, and at synth start,
+            // landing on the grid position the shared clock has already reached.
+            seqResync = (clockReset + Impulse.kr(0)
+                + Changed.kr(seqOn) + Changed.kr(seqBeats)).clip(0, 1);
+            seqPos = Phasor.kr(
+                seqResync, seqDelta, 0, seqBeats.max(0.0625),
+                seqBeatNow % seqBeats.max(0.0625)
+            );
+            seqIdx = IndexInBetween.kr(seqTimeBuf, seqPos).floor;
+            // A new hit starts when the row changes, the sequence wraps, or it resyncs.
+            seqTrig = (
+                ((seqIdx - Delay1.kr(seqIdx)).abs > 0.5)
+                + ((seqPos - Delay1.kr(seqPos)) < 0)
+                + seqResync
+            ).clip(0, 1);
+            // The current row is read directly; no latching is needed.
+            seqRow = 7.collect({ |k| BufRd.kr(1, seqParamBuf, (seqIdx * 8) + k, 0, 1) });
+            seqRatio = seqRow[4].max(0.01);
+            seqElapsed = Sweep.ar(seqTrig, clockSignals[3]);
+            seqSecsPerBeat = 60 / bpm.clip(30, 300);
+            seqRegionSecs = ((seqRow[1] - seqRow[0]).max(0) * BufDur.kr(activeBuf)) / seqRatio;
+            // Without a tail the hit stops at its region end or its slot end,
+            // whichever is first; a tail plays on past the region end instead.
+            seqGateSecs = Select.kr(seqRow[2] > 0, [
+                min(seqRegionSecs, seqRow[5] * seqSecsPerBeat),
+                seqRegionSecs + (seqRow[2] * seqSecsPerBeat)
+            ]);
+            seqRawFrame = (seqRow[0] * sampleFrames)
+                + (seqElapsed * SampleRate.ir * BufRateScale.kr(activeBuf) * seqRatio);
+            seqGate = (seqElapsed < seqGateSecs) * (seqRow[6] > 0.5) * (seqRawFrame < (sampleFrames - 1));
+            seqEnv = Lag.ar(seqGate, 0.002) * seqRow[3];
+            seqFrame = seqRawFrame.clip(0, sampleFrames - 1);
+            seqGrainRatio = Select.kr(seqActive, [1, seqRatio]);
+            readFrame = Select.ar(seqActive, [readFrame, seqFrame]);
+            playbackGate = Select.ar(seqActive, [playbackGate, seqEnv * clockSignals[3]]);
+        }, {
+            seqActive = 0;
+            seqEnv = DC.ar(1);
+            seqFrame = DC.ar(0);
+            seqGrainRatio = 1;
+        });
         // Stereo direct playback is not a doubled first channel.
         // Both buffers share one frame cursor and the original rate correction.
         sampleDirect = [
@@ -319,6 +379,11 @@
             sourceMode.clip(0, 1) * (1 - sampleOn),
             [absoluteReadPos, captureReadPos]
         );
+        // A sequence hit scans the file from its region start, at its own rate.
+        readPos = Select.kr(seqActive, [
+            readPos,
+            ((A2K.kr(seqFrame) / sampleFrames) + drift).clip(0.002, 0.998)
+        ]);
 
         // Shared phase from the clock Synth preceding every track in the
         // same node group. Audio-rate grid triggers align across all tracks.
@@ -346,14 +411,15 @@
         );
         sampleGrains = [
             GrainBuf.ar(1, grainTrigger * sampleOn, effectiveDuration, activeBuf,
-                effectivePitch * BufRateScale.kr(activeBuf),
+                effectivePitch * seqGrainRatio * BufRateScale.kr(activeBuf),
                 readPos, 2, 0, -1, 32),
             GrainBuf.ar(1, grainTrigger * sampleOn, effectiveDuration, activeRightBuf,
-                effectivePitch * BufRateScale.kr(activeRightBuf),
+                effectivePitch * seqGrainRatio * BufRateScale.kr(activeRightBuf),
                 readPos, 2, 0, -1, 32)
         ];
         granular = ((captureGrains * (1 - sampleOn))
-            + (sampleGrains * sampleOn)) * 0.65;
+            + (sampleGrains * sampleOn)) * 0.65
+            * Select.ar(seqActive, [DC.ar(1), seqEnv * clockSignals[3]]);
         sound = XFade2.ar(
             material, granular, effectiveGrainMix.linlin(0, 1, -1, 1)
         );
@@ -626,6 +692,7 @@
 // GUI caches describe the current Synth session, not the previous one.
 // Called only after the new tracks and their control state are initialized.
 ~erroneusResetPanelState = {
+    if(~erroneusSeqResetSession.notNil, { ~erroneusSeqResetSession.value; });
     ~erroneusMainValues = if(~erroneusMainMakeDefaults.notNil, {
         Array.fill(4, { |i| ~erroneusMainMakeDefaults.value(i) })
     }, { nil });
@@ -736,7 +803,10 @@
                     \root, [55, 80, 135, 220][i],
                     \density, [12, 16, 10, 19][i],
                     \pitch, [1, 0.5, 1.5, -0.75][i],
-                    \amp, 0.115
+                    \amp, 0.115,
+                    \bpm, ~erroneusBPM,
+                    \seqTimeBuf, ~erroneusBuffers[i].bufnum,
+                    \seqParamBuf, ~erroneusBuffers[i].bufnum
                 ])
             });
 

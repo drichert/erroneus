@@ -242,3 +242,9 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for design principles and next steps.
 - [Torso S-4 overview](https://docs.torsoelectronics.com/s4/what-is-the-s4/s4-overview/)
 - [SuperCollider GrainBuf](https://doc.sccode.org/Classes/GrainBuf.html)
 - [SuperCollider RecordBuf](https://doc.sccode.org/Classes/RecordBuf.html)
+
+## Step sequencer
+
+Press **Sequencer...** in the main window (or evaluate `erroneus-sequence-gui.scd`). Each track has one sequence. Regions you select in the Samples window appear as steps in file order; later selections slot in beside their time neighbours, and deselecting removes them. Click a step to edit it, drag to reorder, and use **+ Rest**, **Duplicate** and **Delete** (all undoable, Ctrl+Z / Ctrl+Y; deleting a still-selected region keeps it out until **Restore deleted**). Choose the step length (1/4 to 1/64) and either let the length follow the steps (auto) or fix it. Per step, **Tail** keeps playing past the region end, and **Roll** repeats the step faster than its length with acceleration, jitter, chance, per-hit level and pitch change, and a seed. Press **Sequence on** to play the track from its sequence (requires a loaded sample); it follows the master clock, tempo and reset.
+
+If you never use the sequencer and want zero overhead (or are chasing xruns), set `~erroneusSequencerInSynth = false;` before starting the engine; the track SynthDef is then built without any sequencer UGens.
