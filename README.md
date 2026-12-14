@@ -2,7 +2,7 @@
 
 An open-source experimental performance instrument written in SuperCollider. Erroneus is built for granular transformation, rhythmic manipulation, sample/stem playback, sample mangling, modulation, and productive musical accidents.
 
-**Status:** four-track sample instrument prototype with independent stereo sample sources, a shared clock, modulation, waveform/onset analysis and a per-track step sequencer; live hardware input has been removed (#31). Hardware listening and profiling are pending (see the roadmap in `ARCHITECTURE.md`). The earlier engine baseline was accepted after local audio, capture, sample and modulation checks on the Latitude 7300 (approximately 23% reported peak server CPU); reported peak rose toward 30% during subsequent clock experiments. The clock and new stereo transport still require hardware validation.
+**Status:** four-track sample instrument prototype with independent stereo sample sources, a shared clock, modulation, waveform/onset analysis and a per-track step sequencer; live hardware input has been removed (#31). Hardware listening and profiling are pending (see the roadmap in `ARCHITECTURE.md`). The earlier engine baseline was accepted after local audio, sample and modulation checks on the Latitude 7300 (approximately 23% reported peak server CPU); reported peak rose toward 30% during subsequent clock experiments. The clock and new stereo transport still require hardware validation.
 
 ## Design direction
 
@@ -22,27 +22,23 @@ The instrument favors unexpected results that can be discovered, captured, and d
 6. For audio files, evaluate `erroneus-sample-gui.scd` (it loads `erroneus-waveform.scd` itself) to open the four-track sample manager with waveform displays.
 7. Stop using `~erroneusStop.value;`.
 
-No audio files required: each track has its own simple built-in source.
+Each track needs a loaded audio file to make sound; an unloaded track is silent.
 
 **Safety:** Start with low headphone/speaker volume. Track Level ranges from silence to unity gain (1.0), with a default of 0.25 for mix headroom. Use Level for loudness and Drive for saturation. The summed stereo mix, including the click, is peak-limited before reaching the hardware outputs.
 
 ## Features in the first prototype
 
-- Four independently controllable stereo-output tracks with eight-second mono circular capture buffers.
+- Four independently controllable stereo-output tracks.
 - A shared server-side 4/4 musical clock (30–300 BPM) with opt-in synchronized grain triggering and common native-rate stem launch/reset.
-- Per-track full-file mono/stereo sample loading with a configurable session memory budget, paired stereo file buffers and a preserved mono capture buffer for the built-in test source.
+- Per-track full-file mono/stereo sample loading with a configurable session memory budget, paired stereo file buffers.
 - Granular playback with position, scan speed, random drift, density, duration, and pitch.
 - An eight-mode per-track resonator bank, smooth distortion, and stereo reverb.
-- Filtered and bounded recirculation of processed audio into the recording buffer.
-- Capture freeze via the engine’s `freeze` parameter, independently of the read-head scan.
-- A usable self-generating sound source for testing without samples or external hardware.
 
 ### Key controls
 
 | Parameter | Meaning |
 | --- | --- |
-| `freeze` | 1 stops recording, 0 resumes |
-| `position` | Absolute position in the loaded file (or the capture buffer). |
+| `position` | Absolute position in the loaded file. |
 | `scanHz` | Relative scan offset, in signed cycles per second. Default 0 holds the position. |
 | `spray` | Random position drift as buffer fraction |
 | `density` | Average grains per second |
@@ -54,7 +50,6 @@ No audio files required: each track has its own simple built-in source.
 | `ringTime` | Resonator decay |
 | `drive` | Distortion strength |
 | `space` | Reverb wet mix |
-| `feedback` | Bounded return level to the capture buffer |
 | `evolve` | Built-in random modulation depth |
 | `amp` | Per-track level |
 
@@ -70,7 +65,7 @@ Track meters display measured post-fader, pre-mute stereo sample peaks, includin
 
 Choose a track with the top-left menu. Drag sliders and listen to whether changes feel smooth, stepped, or abrupt. The panel keeps separate parameter values for each track when you switch, but it **does not poll the server** for commands changed elsewhere, so it should be the sole control surface during a fluidity test.
 
-**Recommended listening sequence:** isolate grains with `ringMix = 0`, `drive = 0`, `feedback = 0`, `space = 0`, then sweep grain length, pitch, scan, and density. Add resonance, drive, and feedback back one at a time. The SILENCE ALL button sets all track levels and feedback to zero; Reset track restores initial levels and parameters for the selected track. Start at low monitoring volume.
+**Recommended listening sequence:** isolate grains with `ringMix = 0`, `drive = 0`, `space = 0`, then sweep grain length, pitch, scan, and density. Add resonance and drive back one at a time. The SILENCE ALL button sets all track levels to zero; Reset track restores initial levels and parameters for the selected track. Start at low monitoring volume.
 
 ## Four-modulator system (v0.2 experiment)
 
@@ -79,9 +74,9 @@ Each track has **four independent, server-side control-rate modulators**. Every 
 With the audio engine running, open `erroneus-mod-gui.scd` in SuperCollider IDE and evaluate its parenthesized block (the same procedure as `erroneus-gui.scd`). Use the track menu to select an independent set of four slots.
 
 - **Sources:** sine LFO, triangle LFO, stepped random, smoothly interpolated random, and periodically triggered positive decay envelope.
-- **Destinations:** Off, position, density, grain length/pitch, scan speed, position drift, grain mix, resonance mix, resonator pitch/decay, drive, reverb, and feedback.
+- **Destinations:** Off, position, density, grain length/pitch, scan speed, position drift, grain mix, resonance mix, resonator pitch/decay, drive, and reverb.
 - **Range:** speed 0.03–12 Hz in the GUI (20 Hz max in the engine), depth 0–1. For the envelope, speed is the repeat-trigger rate. Stepped random is intentionally discontinuous.
-- **Safety:** all slots start Off, depth 0. Matching destinations sum and clip to +/-1. Final destinations enforce safe ranges, including feedback at 0–0.85.
+- **Safety:** all slots start Off, depth 0. Matching destinations sum and clip to +/-1. Final destinations enforce safe ranges.
 - **Architecture:** LFO generation and routing run in scsynth; moving GUI widgets sends parameter updates but no high-rate modulation events.
 
 The panel retains only GUI-originated values; direct `Synth.set` commands do not sync the display. If you restart the engine, re-evaluate the modulation panel to reinitialize its state.
@@ -99,13 +94,13 @@ Equivalent control message:
 );
 ```
 
-Set `\mod1Depth` or `\mod1Target` to zero to silence/disconnect that slot. The **Disable track** button zeros all four depths of the selected track; **Reset track mods** restores its defaults. Work at low output level when exploring feedback and drive.
+Set `\mod1Depth` or `\mod1Target` to zero to silence/disconnect that slot. The **Disable track** button zeros all four depths of the selected track; **Reset track mods** restores its defaults. Work at low output level when exploring drive.
 
 Modulation of other modulators, freeze, input selection, and clock sync are outside this first milestone.
 
 ## Sample loading, stereo channels and native-rate stems (v0.6 experiment)
 
-Open `erroneus-sample-gui.scd` after starting the engine. Each track has **Load file**, **Use sample**, **Use capture**, and **Unload** controls.
+Open `erroneus-sample-gui.scd` after starting the engine. Each track has **Load file** and **Unload** controls.
 
 `erroneus-waveform.scd` is a library with no window of its own; the sample GUI loads it. Loaded samples are drawn as waveforms with detected onsets as orange vertical lines; the spans between lines are regions. Click a region to select it, **ctrl-click** to add or remove regions (non-adjacent selections are fine), **shift-click** to extend from the last clicked region. The **Onset sens.** slider re-runs detection (and clears the selection); **Select all** and **Clear** act on the whole track. **Zoom** is horizontal only: the mouse wheel zooms around the cursor, shift-wheel or right-drag (or alt-drag) pans, and the **+**, **-**, **Fit** and **Sel** buttons zoom in, out, to the whole file, and to the selected regions. A scrollbar under each waveform shows where the visible range sits in the file: drag the bar to scroll, drag its ends to zoom. Files longer than 30 seconds open on their first 30 seconds; **Fit** shows the whole file. Selected spans are available to other code as `~erroneusWaveformSelectedSpans.value(track)`, a list of `[startFrame, endFrame]` pairs. Selection does not yet change playback.
 
@@ -113,7 +108,7 @@ Open `erroneus-sample-gui.scd` after starting the engine. Each track has **Load 
 - Erroneus uses a configurable **768 MiB default sample-memory budget**, counting all active, loading and retiring buffers. Set `~erroneusSampleMemoryBudgetMiB = 1024;` before starting (or change it while running) to raise the limit. A file that would exceed the budget is rejected, not partially loaded. A 48 kHz, 5-minute stereo file consumes about 110 MiB; four consume about 440 MiB before replacement headroom. Audio buffer contents are 32-bit floats regardless of original file bit depth.
 - `BufRd` uses floating-point frame positions and is limited to **16,777,216 frames per file** in this implementation (about 5 minutes 50 seconds at 48 kHz). Larger files are explicitly rejected, not silently clipped. Disk streaming / segmented long-file playback is future work.
 - Loading is asynchronous. Stereo channel buffers are installed together after both complete. A superseded load cannot replace the latest file; retired buffers are released only after server synchronization.
-- Selecting Sample lets direct playback and grain processing use the file; selecting Capture restores the preserved eight-second **mono** ring buffer. Writing into capture is paused while a sample plays and resumes on return when freeze is off. Feedback still downmixes to mono for capture.
+- Loading a file switches the track to it; unloading leaves the track silent.
 - Source replacement and mode changes are not crossfaded or quantized yet, so clicks remain possible. No persistence or disk streaming yet.
 - Individual files are peak-normalized by default, using one gain across both channels. To preserve recorded levels (including the balance of aligned stems), select **Load at original level** in the sample manager or call `~erroneusLoadSample.value(track, path, false)`. The setting applies to future loads; reload a file to change its gain policy.
 
@@ -131,8 +126,6 @@ Use **Launch loaded stems** in the sample panel or evaluate:
 ~erroneusSetClockRunning.value(0); // Hold all stem playheads
 ~erroneusSetClockRunning.value(1); // Resume in sync
 ~erroneusResetClock.value;         // Rewind to shared downbeat
-~erroneusUseCapture.value(0);      // Switch only track 1 to mono capture
-~erroneusUseSample.value(0);       // Switch back to its retained file
 ~erroneusUnloadSample.value(0);    // Free that track's file buffers
 ```
 
@@ -140,7 +133,7 @@ Use **Launch loaded stems** in the sample panel or evaluate:
 
 ### Position reference
 
-Position is an absolute fraction of the loaded file (or of the eight-second built-in-source capture buffer when no file is loaded). Scan and drift offset it; Scan Hz defaults to 0. The engine’s `freeze` parameter stops writing to the capture buffer and remains available for internal-source experiments from the SuperCollider IDE.
+Position is an absolute fraction of the loaded file. Scan and drift offset it; Scan Hz defaults to 0.
 
 ### Performance input direction
 
@@ -166,13 +159,13 @@ The default is **120 BPM in 4/4**. With the engine running, evaluate these comma
 
 **Grain divisions:** 0 (free) or 1, 2, 4, 8, 16 *grains per beat*. **Modulator divisions:** 0 (free-running Hz) or 1, 2, 4, 8, 16 *cycles per four-beat bar*. Track and modulation slot indices both start at zero. Set a modulation destination and nonzero depth in the existing modulation GUI before trying a synchronized modulator; the sync command changes timing, not routing.
 
-Tempo changes preserve the current beat/bar phase. Reset produces a new downbeat while playing; resetting while paused positions the clock at the bar start without sounding an event. Pause holds musical phase and stops quantized grain triggers and new synced random/envelope events. Direct playback, capture and free-running modulations continue; existing envelope and smoothing tails can decay. Engine restart resets the musical phase. Subdivision changes mid-beat are not quantized and may cause an immediate additional event.
+Tempo changes preserve the current beat/bar phase. Reset produces a new downbeat while playing; resetting while paused positions the clock at the bar start without sounding an event. Pause holds musical phase and stops quantized grain triggers and new synced random/envelope events. Direct playback and free-running modulations continue; existing envelope and smoothing tails can decay. Engine restart resets the musical phase. Subdivision changes mid-beat are not quantized and may cause an immediate additional event.
 
-Direct loaded sample playback can lock to the shared clock; full-length native-rate stereo stems can also launch together. Granular position, capture, scan, pitch-preserving stretching and external MIDI sync remain separate work.
+Direct loaded sample playback can lock to the shared clock; full-length native-rate stereo stems can also launch together. Granular position, scan, pitch-preserving stretching and external MIDI sync remain separate work.
 
 ### Clock listening checklist
 
-Load percussive material on two tracks, use mostly wet grains, and set divisions 2 and 4. Check shared beat boundaries while changing tempo 80 → 128 → 170 BPM. Pause/resume/reset, then return one track to free-running grains. Route an audible modulator and compare 1 versus 4 cycles/bar. Finally check capture/sample switching and CPU. The headless math-reference test is **not** proof of sample-accurate real-time behavior.
+Load percussive material on two tracks, use mostly wet grains, and set divisions 2 and 4. Check shared beat boundaries while changing tempo 80 → 128 → 170 BPM. Pause/resume/reset, then return one track to free-running grains. Route an audible modulator and compare 1 versus 4 cycles/bar. Finally check CPU. The headless math-reference test is **not** proof of sample-accurate real-time behavior.
 
 ### Master transport in the main panel
 
@@ -186,7 +179,7 @@ Choose Grain sync for the selected track: Free (Dust), quarter, eighth, sixteent
 
 The sample panel includes Free, Sync (resample), Retrigger and Stem (native) modes. Sync/Retrigger support loop lengths of 1, 2, 4, 8, 16, 32 or 64 beats. Free retains the original independent loop. Sync fits the entire loaded sample into the chosen duration, changing pitch with speed. Retrigger waits for the next matching grid boundary and plays the file at its original rate, truncating at the next boundary or leaving silence if it ends early. Stem loops the complete file at native rate, including beyond 64 beats. Sync, Retrigger and Stem follow transport pause. Clock reset also rewinds stems. The click is off by default; use Click on and Reset clock in the sample panel.
 
-For timing tests, load a trimmed drum loop, set Grain Mix, resonance mix, reverb, feedback and modulation depths to zero, select Sync and the correct number of beats, turn on the click, then reset the clock. Use a second loop with the same or another supported beat length. Change BPM and listen for alignment. Switch to Retrigger to compare native-rate playback. Direct sample playback is independent of the grain position, pitch, density and Dust trigger controls. Sync is resampling, not pitch-preserving stretching. Mode/length changes can jump the playhead and click; the current implementation is not a quantized launch system. Loop lengths are deliberately restricted to powers of two.
+For timing tests, load a trimmed drum loop, set Grain Mix, resonance mix, reverb and modulation depths to zero, select Sync and the correct number of beats, turn on the click, then reset the clock. Use a second loop with the same or another supported beat length. Change BPM and listen for alignment. Switch to Retrigger to compare native-rate playback. Direct sample playback is independent of the grain position, pitch, density and Dust trigger controls. Sync is resampling, not pitch-preserving stretching. Mode/length changes can jump the playhead and click; the current implementation is not a quantized launch system. Loop lengths are deliberately restricted to powers of two.
 
 ```supercollider
 ~erroneusSetSamplePlayback.value(0, 1, 4); // track 1, Sync, four beats

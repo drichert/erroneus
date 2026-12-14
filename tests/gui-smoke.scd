@@ -44,8 +44,8 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusGuiValues[0][\amp] != 0, { Error("Fader bottom must mute").throw; });
             ~erroneusGuiRows[0][1].valueAction_(1);
             if(~erroneusGuiValues[0][\amp] != 1, { Error("Fader top must reach unity").throw; });
-            if(~erroneusGuiRows.size != 15, {
-                Error("Expected 15 slider rows").throw;
+            if(~erroneusGuiRows.size != 14, {
+                Error("Expected 14 slider rows").throw;
             });
             if(~erroneusGuiMakeDefaults.value(0)[\scanHz] != 0, {
                 Error("Scan must default to 0 for a stationary position").throw;
@@ -90,8 +90,8 @@ if(~erroneusOpenGUI.isNil, {
             if((~erroneusLevelPosition.value((-24).dbamp) - 0.6).abs > 0.001, {
                 Error("Meter bars must use dBFS scaling").throw;
             });
-            if(~erroneusMainRows.size != 4 or: { ~erroneusMainRows[3].size != 15 }, {
-                Error("Main GUI needs four columns of 15 sliders").throw;
+            if(~erroneusMainRows.size != 4 or: { ~erroneusMainRows[3].size != 14 }, {
+                Error("Main GUI needs four columns of 14 sliders").throw;
             });
             if(~erroneusMainGrainSyncMenus[1].value != 3 or: { ~erroneusMainRows[1][2][1].enabled }, {
                 Error("Main GUI synced track must show sixteenths and disable density").throw;
@@ -146,7 +146,7 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusModRows.size != 4, {
                 Error("Expected four modulator rows").throw;
             });
-            if(~erroneusModRows[0][1].items.size != 14, {
+            if(~erroneusModRows[0][1].items.size != 13, {
                 Error("Expected Off and thirteen modulation destinations").throw;
             });
             // A new engine session must discard stale values without sending
@@ -242,8 +242,15 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusWaveforms[0][\selected] != [0], { Error("Plain click must replace selection").throw; });
             ~erroneusWaveformSelectAll.value(~erroneusWaveforms[0]);
             if(~erroneusWaveforms[0][\selected].size != 4, { Error("Select all failed").throw; });
+            if(~erroneusPlayheadClients[\sampleWaveforms].isNil, { Error("Sample window must subscribe to playheads").throw; });
+            ~erroneusPlayheadValues[0] = [100, 200, 0, 0.5, 1, SystemClock.seconds];
+            ~erroneusWaveformViews[0].refresh;
             "ERRONEUS_SAMPLE_GUI_SMOKE_OK".postln;
             ~erroneusSampleWindow.close;
+            0.05.wait;
+            if(~erroneusPlayheadClients.size != 0 or: { ~erroneusPlayheadReply.notNil }, {
+                Error("Playheads must unsubscribe when the sample window closes").throw;
+            });
             "ERRONEUS_MOD_GUI_SMOKE_OK".postln;
             ~erroneusModWindow.close;
             "ERRONEUS_GUI_SMOKE_OK".postln;
