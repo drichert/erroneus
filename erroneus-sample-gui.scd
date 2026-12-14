@@ -7,9 +7,8 @@
 // toggles, shift-click extends a range. The sensitivity slider re-runs onset
 // picking. Analysis lives in erroneus-waveform.scd, loaded automatically.
 //
-// Four tracks retain independent mono capture histories. Selecting Sample
-// reads the complete mono/stereo file; Capture returns to the original ring
-// buffer. The file buffers are freed only after the Synth switches.
+// Loading reads the complete mono/stereo file into the track. An unloaded track
+// is silent. The file buffers are freed only after the Synth switches.
 
 (
 // Load the analysis module from the same folder if it isn't loaded yet.
@@ -34,6 +33,8 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
     wave: Color.new255(110, 190, 230),
     onset: Color.new255(240, 170, 60),
     selected: Color.new255(240, 170, 60, 70),
+    playhead: Color.new255(255, 255, 255),
+    grainhead: Color.new255(120, 230, 150),
     text: Color.new255(170, 175, 185)
 );
 
@@ -58,7 +59,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
 };
 
 ~erroneusWaveformDraw = { |track, view|
-    var entry, w, h, mid, colors, b, frames, vs, vf, cols;
+    var entry, w, h, mid, colors, b, frames, vs, vf, cols, ph, x, label;
     colors = ~erroneusWaveformColors;
     w = view.bounds.width;
     h = view.bounds.height;
@@ -70,7 +71,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
         Pen.color = colors[\text];
         Pen.stringAtPoint(
             case
-            { entry.isNil } { "No sample loaded (built-in test source)" }
+            { entry.isNil } { "No sample loaded" }
             { entry[\status] == \failed } { "Could not read waveform" }
             { "Analyzing..." },
             Point(8, 6)
@@ -109,6 +110,32 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             if((x >= 0) and: { x <= w }, { Pen.line(Point(x, 0), Point(x, h)); });
         });
         Pen.stroke;
+        // Live read positions: white = direct playback, green = grain read position.
+        // Reports older than 0.3 s (engine stopped, sample replaced) are ignored.
+        ph = ~erroneusPlayheadValues.notNil.if({ ~erroneusPlayheadValues[track] }, { nil });
+        if(ph.notNil and: { (SystemClock.seconds - ph[5]) < 0.3 }, {
+            var mix = ph[3], held = ph[4] < 0.5;
+            if(mix < 1, {
+                Pen.color = colors[\playhead].copy.alpha_(if(held, 0.35, 1));
+                Pen.width = 2;
+                x = ((ph[0] - vs) / vf) * w;
+                if((x >= 0) and: { x <= w }, { Pen.line(Point(x, 0), Point(x, h)); });
+                Pen.stroke;
+            });
+            if(mix > 0, {
+                Pen.color = colors[\grainhead];
+                Pen.width = 2;
+                x = ((ph[1] - vs) / vf) * w;
+                if((x >= 0) and: { x <= w }, { Pen.line(Point(x, 0), Point(x, h)); });
+                Pen.stroke;
+            });
+            Pen.width = 1;
+            label = "direct" ++ if(mix >= 1, { " (off)" }, { if(held, { " (held)" }, { "" }) })
+                ++ "  |  grain read" ++ if(mix <= 0, { " (off)" }, { "" });
+        }, { label = "no live position" });
+        Pen.color = colors[\text];
+        Pen.font = Font.default.copy.size_(10);
+        Pen.stringAtPoint(label, Point(w - 190, 3));
         Pen.color = colors[\text];
         Pen.font = Font.default.copy.size_(10);
         Pen.stringAtPoint(~erroneusWaveformSummary.value(entry), Point(6, 3));
@@ -211,15 +238,11 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
     });
     if(~erroneusSampleLabels.notNil, {
         ~erroneusSampleLabels.do({ |label, index|
-            var status, mode, indicator;
+            var status;
             status = if(~erroneusSampleStatus.notNil, {
                 ~erroneusSampleStatus[index]
             }, { "Start the audio engine" });
-            mode = if(~erroneusSampleModes.notNil, {
-                ~erroneusSampleModes[index]
-            }, { 0 });
-            indicator = if(mode == 1, { "[SAMPLE] " }, { "[CAPTURE] " });
-            label.string_(indicator ++ status);
+            label.string_(status);
             if(~erroneusPlaybackModes.notNil and: { ~erroneusSamplePlaybackMenus.notNil }, {
                 ~erroneusSamplePlaybackMenus[index].value_(~erroneusPlaybackModes[index]);
                 ~erroneusSampleBeatMenus[index].value_(~erroneusLoopBeats.indexOf(~erroneusPlaybackBeats[index]));
@@ -240,12 +263,12 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             ~erroneusSampleWindow.front;
         }, {
             window = Window(
-                "Erroneus | Sample & Capture",
+                "Erroneus | Samples",
                 Rect(20, 20, 960, 704)
             );
             ~erroneusSampleWindow = window;
             heading = StaticText(window, Rect(18, 12, 600, 27));
-            heading.string_("ERRONEUS  |  SAMPLES AND TEST SOURCE");
+            heading.string_("ERRONEUS  |  SAMPLES");
             heading.font_(Font.default.boldVariant);
 
             normalizeLoads = Button(window, Rect(700, 12, 245, 27))
@@ -259,7 +282,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             ~erroneusWaveformScrolls = Array.newClear(4);
             makeRow = { |index|
                 var y, trackLabel, loadButton, sampleButton;
-                var captureButton, unloadButton, statusLabel, playbackMenu, beatMenu;
+                var unloadButton, statusLabel, playbackMenu, beatMenu;
 
                 y = 54 + (index * 140);
                 trackLabel = StaticText(window, Rect(18, y, 70, 24));
@@ -273,19 +296,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                     });
                 });
 
-                sampleButton = Button(window, Rect(202, y, 105, 28));
-                sampleButton.states_([["Use sample"]]);
-                sampleButton.action_({
-                    ~erroneusUseSample.value(index);
-                });
-
-                captureButton = Button(window, Rect(317, y, 112, 28));
-                captureButton.states_([["Use capture"]]);
-                captureButton.action_({
-                    ~erroneusUseCapture.value(index);
-                });
-
-                unloadButton = Button(window, Rect(439, y, 91, 28));
+                unloadButton = Button(window, Rect(202, y, 91, 28));
                 unloadButton.states_([["Unload"]]);
                 unloadButton.action_({
                     ~erroneusUnloadSample.value(index);
@@ -434,12 +445,18 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             note.string_(
                 "Load complete WAV/AIFF files (mono/stereo); no silent truncation.\n"
                 ++ "Stem: native pitch, full-file loop, shared downbeat/reset and transport pause.\n"
-                ++ "Launch loaded stems aligns every loaded track. Capture stays mono (8 sec). "
+                ++ "Launch loaded stems aligns every loaded track. "
                 ++ "Sample memory budget: " ++ ~erroneusSampleMemoryBudgetMiB.asString ++ " MiB.\n"
                 ++ "Waveform: click selects, ctrl-click toggles, shift-click extends. Wheel zooms, shift-wheel or right-drag pans."
             );
 
+            if(~erroneusSubscribePlayheads.notNil, {
+                ~erroneusSubscribePlayheads.value(\sampleWaveforms, { |index|
+                    if(~erroneusWaveformViews.notNil, { ~erroneusWaveformViews[index].refresh; });
+                });
+            });
             window.onClose_({
+                if(~erroneusUnsubscribePlayheads.notNil, { ~erroneusUnsubscribePlayheads.value(\sampleWaveforms); });
                 ~erroneusSampleWindow = nil;
                 ~erroneusSampleLabels = nil;
                 ~erroneusSamplePlaybackMenus = nil;

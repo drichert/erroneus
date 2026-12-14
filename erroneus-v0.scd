@@ -1,4 +1,4 @@
-// Erroneus v0.6: experimental four-track granular feedback and stereo-stem instrument.
+// Erroneus v0.6: experimental four-track granular sample and stereo-stem instrument.
 // Stock SuperCollider only. Start with low output volume.
 //
 // Evaluate the entire parenthesized block in SuperCollider, or execute this file.
@@ -204,6 +204,47 @@
     ~erroneusRefreshMetering.value;
 };
 
+// Playhead reports: [directFrame, grainFrame, playbackMode, grainMix, gate, receivedAt] per track,
+// only while a subscriber (the waveform view) exists.
+~erroneusPlayheadValues = Array.fill(4, { nil });
+~erroneusPlayheadClients = ~erroneusPlayheadClients ? IdentityDictionary.new;
+~erroneusRefreshPlayheads = {
+    var enabled = (~erroneusPlayheadClients.size > 0).binaryValue;
+    if(~erroneusTracks.notNil, {
+        ~erroneusTracks.do({ |track| if(track.notNil, { track.set(\playheadEnabled, enabled); }); });
+    });
+};
+~erroneusSubscribePlayheads = { |key, action|
+    ~erroneusPlayheadClients[key] = action;
+    if(~erroneusPlayheadReply.isNil, {
+        ~erroneusPlayheadReply = OSCFunc({ |msg|
+            var index = msg[2].asInteger, nodeID = msg[1], values = msg.copyRange(3, 7) ++ [SystemClock.seconds];
+            {
+                if(~erroneusPlayheadClients.size > 0 and: { index >= 0 and: { index < 4 } } and: {
+                    ~erroneusTracks.notNil and: { ~erroneusTracks[index].notNil and: {
+                        ~erroneusTracks[index].nodeID == nodeID
+                    } }
+                }, {
+                    ~erroneusPlayheadValues[index] = values;
+                    ~erroneusPlayheadClients.values.do({ |a| a.value(index, values); });
+                });
+            }.defer;
+        }, '/erroneus/playhead', Server.default.addr).permanent_(true);
+    });
+    ~erroneusRefreshPlayheads.value;
+};
+~erroneusUnsubscribePlayheads = { |key|
+    ~erroneusPlayheadClients.removeAt(key);
+    if(~erroneusPlayheadClients.size == 0, {
+        if(~erroneusPlayheadReply.notNil, {
+            ~erroneusPlayheadReply.free;
+            ~erroneusPlayheadReply = nil;
+        });
+        ~erroneusPlayheadValues = Array.fill(4, { nil });
+    });
+    ~erroneusRefreshPlayheads.value;
+};
+
 // Protect the hardware output from the combined levels of all tracks and click.
 // Keep the shared output stage after the track group and use a private mix bus.
 ~erroneusMakeMasterDef = {
@@ -216,35 +257,34 @@
 
 ~erroneusMakeTrackDef = {
     SynthDef(\erroneusTrack, {
-        |out = 0, buf = 0, sampleBuf = 0, sampleRightBuf = 0, sampleMode = 0, startOffset = 0, clockPhaseBus = 0, clockDivision = 0,
+        |out = 0, sampleBuf = 0, sampleRightBuf = 0, loaded = 0, startOffset = 0, clockPhaseBus = 0, clockDivision = 0,
          samplePlayback = 0, sampleBeats = 4,
          voice = 0,
          amp = 0.25, mute = 0, grainMix = 0.8, density = 15,
          grainDur = 0.22, pitch = 1, position = 0.35,
          scanHz = 0, spray = 0.025,
          ringMix = 0.35, root = 110, ringTime = 0.15,
-         drive = 0.15, space = 0.35, feedback = 0.2,
-         freeze = 0, evolve = 0.25,
+         drive = 0.15, space = 0.35,
+         evolve = 0.25,
          mod1Wave = 0, mod1Target = 0, mod1Rate = 0.12, mod1Depth = 0, mod1SyncDivision = 0,
          mod2Wave = 2, mod2Target = 0, mod2Rate = 0.30, mod2Depth = 0, mod2SyncDivision = 0,
          mod3Wave = 3, mod3Target = 0, mod3Rate = 0.60, mod3Depth = 0, mod3SyncDivision = 0,
          mod4Wave = 4, mod4Target = 0, mod4Rate = 1.00, mod4Depth = 0, mod4SyncDivision = 0,
-         seqOn = 0, seqTimeBuf = 0, seqParamBuf = 0, seqBeats = 4, bpm = 120, meterEnabled = 0|
+         seqOn = 0, seqTimeBuf = 0, seqParamBuf = 0, seqBeats = 4, bpm = 120, meterEnabled = 0, playheadEnabled = 0|
 
-        var base, internal, material, sampleDirect;
-        var captureGrains, sampleGrains, stemFrame, readFrame;
+        var material, sampleDirect;
+        var sampleGrains, stemFrame, readFrame;
         var samplePhase, activeBuf, activeRightBuf, sampleOn, phase, readPos;
         var loopPhase, loopTrigger, syncedFrame, retriggerFrame, retriggerGate, sampleFrames, playbackGate;
-        var recordEnabled;
         var grainTrigger, freeGrainTrigger, beatPhase, barPhase, gridPhase, gridTrigger;
         var clockSignals, clockReset, clockGate;
         var granular, sound, ring, colored;
-        var feedbackSignal, recordSignal, outputSignal, trackLevel, drift;
+        var outputSignal, trackLevel, drift;
         var waveSignal, modFor, m1, m2, m3, m4;
         var effectivePosition, effectiveScan, effectiveSpray, effectiveDensity;
         var effectiveDuration, effectivePitch, effectiveGrainMix;
         var effectiveRingMix, effectiveRoot, effectiveRingTime;
-        var effectiveDrive, effectiveSpace, effectiveFeedback;
+        var effectiveDrive, effectiveSpace;
         var seqActive, seqBeatNow, seqDelta, seqResync, seqPos, seqIdx, seqTrig, seqRow, seqRatio;
         var seqElapsed, seqSecsPerBeat, seqRegionSecs, seqGateSecs, seqRawFrame, seqGate;
         var seqEnv, seqFrame, seqGrainRatio;
@@ -321,24 +361,15 @@
         effectiveRingTime = (ringTime * (2 ** (modFor.value(10) * 2))).clip(0.02, 0.8);
         effectiveDrive = (drive + (modFor.value(11) * 0.50)).clip(0, 1);
         effectiveSpace = (space + (modFor.value(12) * 0.50)).clip(0, 1);
-        effectiveFeedback = (feedback + (modFor.value(13) * 0.35)).clip(0, 0.85);
 
-        // Distinct internal test sources for the four tracks.
-        base = 55 * (voice + 1);
-        internal = SinOsc.ar([base, base * 1.003], 0, 0.22)
-            + BPF.ar(
-                PinkNoise.ar([0.24, 0.24])
-                  * Decay2.kr(Dust.kr(0.8 + (voice * 0.3)), 0.01, 0.65),
-                (base * 6).clip(100, 7000), 0.26
-            );
-        // Capture remains mono. Sample L/R are separate mono file buffers so
-        // GrainBuf can read both channels with identical onset and position.
-        // For a mono sample the right reader aliases the left buffer.
-        sampleOn = sampleMode.clip(0, 1);
-        // Recording holds during freeze or sample mode.
-        recordEnabled = (1 - freeze.clip(0, 1)) * (1 - sampleOn);
-        activeBuf = Select.kr(sampleOn, [buf, sampleBuf]);
-        activeRightBuf = Select.kr(sampleOn, [buf, sampleRightBuf]);
+        // Sample L/R are separate mono file buffers so GrainBuf can read both
+        // channels with identical onset and position. For a mono sample the
+        // right reader aliases the left buffer. An unloaded track reads a short
+        // silent idle buffer, so it stays quiet; loaded gates telemetry and the
+        // step sequencer.
+        sampleOn = loaded.clip(0, 1);
+        activeBuf = sampleBuf;
+        activeRightBuf = sampleRightBuf;
         sampleFrames = BufFrames.kr(activeBuf).max(2);
         samplePhase = Phasor.ar(0, BufRateScale.kr(activeBuf), 0, sampleFrames);
         // Full-file stem mode runs at native speed, independent of the clock's
@@ -431,7 +462,7 @@
             BufRd.ar(1, activeBuf, readFrame, 1, 4),
             BufRd.ar(1, activeRightBuf, readFrame, 1, 4)
         ] * Lag.ar(playbackGate, 0.003);
-        material = (internal * (1 - sampleOn)) + (sampleDirect * sampleOn);
+        material = sampleDirect;
 
         // Scan and drift offset the absolute buffer position.
         phase = Phasor.kr(0, effectiveScan / ControlRate.ir, 0, 1);
@@ -459,14 +490,8 @@
             (clockDivision > 0),
             [K2A.ar(freeGrainTrigger), gridTrigger]
         );
-        // GrainBuf reads mono sources. Preserve the original scattered stereo
-        // capture grains; sample L and R use two synchronized mono readers.
-        // Muting inactive triggers avoids voices in the unused granulator.
-        captureGrains = GrainBuf.ar(
-            2, grainTrigger * (1 - sampleOn), effectiveDuration, buf,
-            effectivePitch * BufRateScale.kr(buf),
-            readPos, 2, LFNoise1.kr(1.5), -1, 32
-        );
+        // GrainBuf reads mono sources; sample L and R use two synchronized
+        // mono readers. Unloaded tracks trigger nothing.
         sampleGrains = [
             GrainBuf.ar(1, grainTrigger * sampleOn, effectiveDuration, activeBuf,
                 effectivePitch * seqGrainRatio * BufRateScale.kr(activeBuf),
@@ -475,12 +500,16 @@
                 effectivePitch * seqGrainRatio * BufRateScale.kr(activeRightBuf),
                 readPos, 2, 0, -1, 32)
         ];
-        granular = ((captureGrains * (1 - sampleOn))
-            + (sampleGrains * sampleOn)) * 0.65
+        granular = sampleGrains * 0.65
             * Select.ar(seqActive, [DC.ar(1), seqEnv * clockSignals[3]]);
         sound = XFade2.ar(
             material, granular, effectiveGrainMix.linlin(0, 1, -1, 1)
         );
+
+        // Report where the file is being read, only while a waveform view is open:
+        // direct playhead frame and granular read frame, with the sample-mode flag.
+        SendReply.kr(Impulse.kr(30) * playheadEnabled * sampleOn, '/erroneus/playhead',
+            [A2K.kr(readFrame), readPos * sampleFrames, samplePlayback.clip(0, 3), grainMix, A2K.kr(playbackGate)], voice);
 
         // Eight prototype resonator modes per channel.
         ring = Mix.fill(8, { |i|
@@ -494,19 +523,6 @@
         );
         colored = (colored * (1 + (effectiveDrive * 10))).tanh;
         colored = LeakDC.ar(colored);
-
-        // Buffered recirculation, not zero-delay feedback.
-        feedbackSignal = LPF.ar(HPF.ar(Mix.new(colored) * 0.5, 35), 9000);
-        recordSignal = Limiter.ar(
-            LeakDC.ar(
-                (Mix.new(material) * 0.5)
-                + (feedbackSignal * effectiveFeedback)
-            ), 0.8
-        );
-        RecordBuf.ar(
-            recordSignal, buf, 0, 1, 0,
-            recordEnabled, 1, 1
-        );
 
         outputSignal = FreeVerb2.ar(
             colored[0], colored[1], effectiveSpace, 0.72, 0.4
@@ -561,33 +577,6 @@
     } and: { ~erroneusSampleValidTrack.value(track) }
 };
 
-~erroneusUseCapture = { |track|
-    if(~erroneusSampleValidTrack.value(track), {
-        ~erroneusTracks[track].set(\sampleMode, 0);
-        ~erroneusSampleModes[track] = 0;
-        ~erroneusSampleNotify.value;
-    });
-};
-
-~erroneusUseSample = { |track|
-    if(~erroneusSampleValidTrack.value(track), {
-        if(~erroneusSampleBuffers[track].notNil, {
-            ~erroneusTracks[track].set(
-                \sampleBuf, ~erroneusSampleBuffers[track].bufnum,
-                \sampleRightBuf, (
-                    ~erroneusSampleRightBuffers[track]
-                    ? ~erroneusSampleBuffers[track]
-                ).bufnum,
-                \sampleMode, 1
-            );
-            ~erroneusSampleModes[track] = 1;
-            ~erroneusSampleNotify.value;
-        }, {
-            ("Track " ++ (track + 1) ++ ": load a sample first.").warn;
-        });
-    });
-};
-
 ~erroneusUnloadSample = { |track|
     var old, oldRight, oldBytes;
     if(~erroneusSampleValidTrack.value(track), {
@@ -599,13 +588,12 @@
         ~erroneusSampleRightBuffers[track] = nil;
         ~erroneusSampleBytes[track] = 0;
         ~erroneusSamplePaths[track] = nil;
-        ~erroneusSampleModes[track] = 0;
-        ~erroneusSampleStatus[track] = "Capture (no file)";
+        ~erroneusSampleStatus[track] = "No sample loaded";
         // Restore valid buffer IDs before any asynchronous release.
         ~erroneusTracks[track].set(
-            \sampleMode, 0,
-            \sampleBuf, ~erroneusBuffers[track].bufnum,
-            \sampleRightBuf, ~erroneusBuffers[track].bufnum
+            \loaded, 0,
+            \sampleBuf, ~erroneusIdleBuffers[track].bufnum,
+            \sampleRightBuf, ~erroneusIdleBuffers[track].bufnum
         );
         ~erroneusSampleNotify.value;
         ~erroneusSampleFreeLater.value(
@@ -637,7 +625,6 @@
         ~erroneusSampleRightBuffers[track] = right;
         ~erroneusSampleBytes[track] = bytes;
         ~erroneusSamplePaths[track] = path;
-        ~erroneusSampleModes[track] = 1;
         ~erroneusSampleStatus[track] = "Sample: "
             ++ PathName.new(path).fileName
             ++ " (" ++ left.duration.round(0.1).asString
@@ -645,7 +632,7 @@
         ~erroneusTracks[track].set(
             \sampleBuf, left.bufnum,
             \sampleRightBuf, (right ? left).bufnum,
-            \sampleMode, 1
+            \loaded, 1
         );
         ~erroneusSampleNotify.value;
         ~erroneusSampleFreeLater.value(old, oldRight, oldBytes, session);
@@ -759,9 +746,8 @@
                     ~erroneusTracks[i].set(
                         \sampleBuf, left.bufnum,
                         \sampleRightBuf, (right ? left).bufnum,
-                        \sampleMode, 1, \samplePlayback, 3
+                        \loaded, 1, \samplePlayback, 3
                     );
-                    ~erroneusSampleModes[i] = 1;
                     ~erroneusPlaybackModes[i] = 3;
                     count = count + 1;
                 });
@@ -802,7 +788,10 @@
 };
 
 ~erroneusStop = {
-    // Release synth readers before freeing either the sample or capture buffers.
+    ~erroneusPlayheadValues = Array.fill(4, { nil });
+    // Redraw so waveform views drop their last playhead.
+    if(~erroneusSampleNotify.notNil, { ~erroneusSampleNotify.value; });
+    // Release synth readers before freeing the sample or idle buffers.
     if(~erroneusGroup.notNil, {
         ~erroneusGroup.free;
         ~erroneusGroup = nil;
@@ -839,15 +828,14 @@
     ~erroneusSampleRightBuffers = nil;
     ~erroneusSampleBytes = nil;
     ~erroneusSamplePaths = nil;
-    ~erroneusSampleModes = nil;
     ~erroneusPlaybackModes = nil;
     ~erroneusTrackDivisions = nil;
     ~erroneusPlaybackBeats = nil;
     ~erroneusSampleGeneration = nil;
     ~erroneusSampleStatus = nil;
-    if(~erroneusBuffers.notNil, {
-        ~erroneusBuffers.do({ |b| b.free; });
-        ~erroneusBuffers = nil;
+    if(~erroneusIdleBuffers.notNil, {
+        ~erroneusIdleBuffers.do({ |b| b.free; });
+        ~erroneusIdleBuffers = nil;
     });
     ~erroneusTracks = nil;
     ~erroneusMeterValues = Array.fill(5, { [0, 0] });
@@ -872,16 +860,15 @@
             s.sync;
 
             // Cleanup invalidates pending sample-read callbacks from the old
-            // instrument before allocating a new set of capture buffers.
+            // instrument before allocating a new set of idle buffers.
             ~erroneusStop.value;
             s.sync;
 
-            ~erroneusBuffers = Array.fill(4, {
-                Buffer.alloc(s, (s.sampleRate * 8).asInteger, 1)
-            });
+            // Silent placeholders so an unloaded track always reads a valid buffer.
+            ~erroneusIdleBuffers = Array.fill(4, { Buffer.alloc(s, 64, 1) });
             // Idle sequencer tables. The synth reads seqTimeBuf/seqParamBuf even
-            // while seqOn = 0, and pointing them at live audio (the capture
-            // buffer) made every track roughly 9x more expensive. Zeroed tables
+            // while seqOn = 0, and pointing them at live audio (a
+            // large buffer) made every track roughly 9x more expensive. Zeroed tables
             // are cheap; ~erroneusSeqPush swaps in real ones per track.
             ~erroneusSeqIdleBuffers = Array.fill(4, {
                 [Buffer.alloc(s, 1024, 1), Buffer.alloc(s, 1024 * 8, 1)]
@@ -901,9 +888,8 @@
                 Synth.tail(~erroneusGroup, \erroneusTrack, [
                     \out, ~erroneusMixBus.index,
                     \clockPhaseBus, ~erroneusClockPhaseBus.index,
-                    \buf, ~erroneusBuffers[i].bufnum,
-                    \sampleBuf, ~erroneusBuffers[i].bufnum,
-                    \sampleRightBuf, ~erroneusBuffers[i].bufnum,
+                    \sampleBuf, ~erroneusIdleBuffers[i].bufnum,
+                    \sampleRightBuf, ~erroneusIdleBuffers[i].bufnum,
                     \voice, i,
                     \root, [55, 80, 135, 220][i],
                     \density, [12, 16, 10, 19][i],
@@ -927,13 +913,12 @@
             ~erroneusSampleBytes = Array.fill(4, { 0 });
             ~erroneusSampleReservedBytes = 0;
             ~erroneusSamplePaths = Array.fill(4, { nil });
-            ~erroneusSampleModes = Array.fill(4, { 0 });
             ~erroneusPlaybackModes = Array.fill(4, { 0 });
             ~erroneusTrackDivisions = Array.fill(4, { 0 });
             ~erroneusTrackMutes = Array.fill(4, 0);
             ~erroneusPlaybackBeats = Array.fill(4, { 4 });
             ~erroneusSampleGeneration = Array.fill(4, { 0 });
-            ~erroneusSampleStatus = Array.fill(4, { "Capture (no file)" });
+            ~erroneusSampleStatus = Array.fill(4, { "No sample loaded" });
             ~erroneusRefreshMetering.value;
             ~erroneusResetPanelState.value;
             ~erroneusSampleNotify.value;
@@ -944,7 +929,7 @@
             "Sync mod 1: ~erroneusSetModSyncDivision.value(0, 0, 4);".postln;
             "Bar reset: ~erroneusResetClock.value;".postln;
             "Launch loaded stems together: ~erroneusLaunchStems.value;".postln;
-            "Control: ~erroneusTracks[0].set(\\freeze, 1, \\scanHz, 0);".postln;
+            "Control: ~erroneusTracks[0].set(\\scanHz, 0.02);".postln;
             "Stop: ~erroneusStop.value;".postln;
         }).play(SystemClock);
     });
@@ -954,9 +939,9 @@ if(~erroneusCompileOnly != true, { ~erroneusStart.value; });
 )
 
 // After startup, evaluate individual lines:
-// ~erroneusTracks[0].set(\freeze, 1, \scanHz, 0, \position, 0.22);
+// ~erroneusTracks[0].set(\scanHz, 0, \position, 0.22);
 // ~erroneusTracks[0].set(\spray, 0.12, \density, 30, \grainDur, 0.09);
-// ~erroneusTracks[1].set(\feedback, 0.65, \drive, 0.5, \ringMix, 0.8);
+// ~erroneusTracks[1].set(\drive, 0.5, \ringMix, 0.8);
 // ~erroneusTracks[2].set(\pitch, -1, \scanHz, -0.02, \space, 0.7);
 // ~erroneusTracks.do({ |t| t.set(\amp, 0.07); });
 // Four independent modulators per track, depth = 0 until enabled.

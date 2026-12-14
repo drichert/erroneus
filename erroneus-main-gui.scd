@@ -54,7 +54,6 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
     [\ringTime,  "Ring decay",   0.02,    0.8,  \exp, 0.15],
     [\drive,     "Drive",        0.0,     1.0,  \lin, 0.15],
     [\space,     "Reverb",       0.0,     1.0,  \lin, 0.35],
-    [\feedback,  "Feedback",     0.0,    0.85,  \lin, 0.2],
     [\evolve,    "Random evolve", 0.0,    1.0,  \lin, 0.25]
 ];
 
@@ -184,7 +183,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
 
             window = Window(
                 "Erroneus | Main",
-                Rect(60, 45, masterX + 102, rowsTop + (rowH * 14) + 62)
+                Rect(60, 45, masterX + 102, rowsTop + (rowH * 13) + 62)
             );
             ~erroneusMainWindow = window;
 
@@ -225,8 +224,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 .action_({
                     4.do({ |i|
                         ~erroneusMainValues[i][\amp] = 0;
-                        ~erroneusMainValues[i][\feedback] = 0;
-                        ~erroneusTracks[i].set(\amp, 0, \feedback, 0);
+                        ~erroneusTracks[i].set(\amp, 0);
                     });
                     ~erroneusMainRefresh.value;
                 });
@@ -263,7 +261,6 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                         ~erroneusMainValues[t].keysValuesDo({ |key, value|
                             ~erroneusTracks[t].set(key, value);
                         });
-                        ~erroneusTracks[t].set(\freeze, 0);
                         ~erroneusSetTrackDivision.value(t, 0);
                         ~erroneusMainRefresh.value;
                     });
@@ -279,7 +276,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                     window, x + 132, meterY, meterHeight, "Peak dBFS"
                 );
 
-                ~erroneusMainSpecs.copyRange(1, 14).do({ |entry, index|
+                ~erroneusMainSpecs.copyRange(1, 13).do({ |entry, index|
                     var key, spec, y, slider, readout;
                     key = entry[0];
                     spec = ControlSpec.new(entry[2], entry[3], entry[4]);
@@ -309,9 +306,9 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 ~erroneusUpdateStereoMeter.value(~erroneusMainMeters[index], peaks);
             });
 
-            StaticText(window, Rect(left, rowsTop + (rowH * 14) + 8, window.bounds.width - (left * 2), 46))
+            StaticText(window, Rect(left, rowsTop + (rowH * 13) + 8, window.bounds.width - (left * 2), 46))
                 .string_(
-                    "Position = absolute location in the loaded file / capture buffer. "
+                    "Position = absolute location in the loaded file. "
                     ++ "Scan Hz 0 holds that position.\n"
                     ++ "SILENCE ALL mutes every track; values here reflect panel changes only."
                 );

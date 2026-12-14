@@ -2,34 +2,30 @@
 
 ## Goal
 
-Erroneus should behave like an instrument, not an effects-rack preset: combine and manipulate four independently chosen audio files through selectable engines, and explore feedback and internal sound history where musically useful. Gestures should be able to disturb a musical state and produce meaningful, sometimes unpredictable, consequences.
+Erroneus should behave like an instrument, not an effects-rack preset: combine and manipulate four independently chosen audio files through selectable engines. Gestures should be able to disturb a musical state and produce meaningful, sometimes unpredictable, consequences.
 
 The design borrows broad behaviors from the Torso S-4 while leaving routing, modulation, and algorithms open to new experiments.
 
 ## v0.1 signal flow
 
 ```text
-                     +-----------------------------+
-                     |                             |
-internal source      |                             v
-       |             |                   mono capture buffer
-       +----> record mix <--- filtered feedback    |
-       |                                           |
-       v                                           v
-       +------------> direct / granular playback <-+
-                              |
-                        resonator bank
-                              |
-                         waveshaper ----> buffered feedback
-                              |
-                         stereo reverb
-                              |
-                         output limiter
-                              |
-                          track out
+   sample file (L/R buffers)
+              |
+              v
+   direct / granular playback
+              |
+        resonator bank
+              |
+          waveshaper
+              |
+         stereo reverb
+              |
+         output limiter
+              |
+          track out
 ```
 
-Each of the four tracks is a separate instance of the same SynthDef, with its own capture buffer. The track output limiter follows the smoothed Level control (0–1, default 0.25). Tracks and metronome write to a shared private stereo mix bus; a master Synth at the tail of the group limits the summed output at 0.95 with 4 ms of additional lookahead latency. `RecordBuf` and `GrainBuf` use the same buffer by design. This is a delayed buffer-history feedback system, not a zero-delay audio cycle.
+Each of the four tracks is a separate instance of the same SynthDef. The track output limiter follows the smoothed Level control (0–1, default 0.25). Tracks and metronome write to a shared private stereo mix bus; a master Synth at the tail of the group limits the summed output at 0.95 with 4 ms of additional lookahead latency.
 
 The track and master SynthDefs report measured stereo peaks at 15 Hz through a shared OSC subscription when mixer panels are visible. Reports identify the source node and are disabled when the last panel closes. Track meters tap the post-fader, post-track-limiter signal before mute. Master meters tap the final limited mix after track mutes.
 
@@ -47,7 +43,6 @@ The track and master SynthDefs report measured stereo peaks at 15 Hz through a s
 3. Keep DSP on the server. In the SuperCollider prototype, manage buffers, scenes, MIDI/OSC, and persistence in `sclang`, but expose their behavior through a portable control contract rather than making `sclang` the permanent application runtime.
 4. Add buses and deterministic group ordering as soon as cross-track and per-stage routing enter the engine.
 5. Provide a budget for grains/partials and use bounded feedback, DC blocking, and output limiting.
-6. Distinguish freeze (stopping buffer writes) from scan (moving the granular read position).
 
 ## Cross-platform desktop application: design for portability
 
@@ -77,7 +72,7 @@ The preferred incremental route is a native desktop shell/controller (C++ with Q
 
 ## Near-term roadmap (2026-12-11)
 
-This roadmap supersedes the original linear hardware-controller milestones. Erroneus is a four-track sample manipulation instrument. The primary workflow combines unrelated audio files into new musical structures; synchronized playback of aligned stems is a secondary use case. Live hardware input was removed in #31 and stereo live capture (#18) is no longer planned. The internal test source and capture history remain.
+This roadmap supersedes the original linear hardware-controller milestones. Erroneus is a four-track sample manipulation instrument. The primary workflow combines unrelated audio files into new musical structures; synchronized playback of aligned stems is a secondary use case. Live hardware input was removed in #31 and stereo live capture (#18) is no longer planned. The internal test source and capture mode were later removed.
 
 ### P0 — Establish a current performance baseline
 
@@ -151,27 +146,23 @@ Each track SynthDef contains four modulation slots with four controls per slot: 
 
 Each slot produces a control-rate waveform. Its selected target determines where it is applied; slots with the same target are summed and clipped to a normalized +/-1. Destination-specific amounts are musical, not unrestricted offsets: relative buffer-position shifts, mix offsets, bounded scan and density changes, octave-like exponential pitch/length/frequency changes.
 
-Final destination limits are enforced after summing modulation, especially feedback. No language-side high-frequency scheduling is required. Stepped random can intentionally produce discontinuities.
+Final destination limits are enforced after summing modulation. No language-side high-frequency scheduling is required. Stepped random can intentionally produce discontinuities.
 
 Limitations: envelope modes are free-running periodic decays, not audio-following or externally gated; no clock synchronization, modulation-to-modulation routing, phase reset, or persistent scenes.
 
-## Loaded samples versus capture history (v0.3, extended in v0.6)
+## Loaded samples (v0.3, extended in v0.6)
 
-Each track has an eight-second mono circular capture buffer (`buf`) and
-optionally a loaded sample. Mono samples use one mono file buffer for L/R
+Each track plays one loaded sample. Capture mode, the built-in test source,
+the eight-second capture buffer, `freeze` and the `feedback` return path were
+removed. An unloaded track reads a short silent idle buffer, so it is quiet.
+Mono samples use one mono file buffer for L/R
 playback. Stereo samples use a pair of **independent mono** file buffers
 (`sampleBuf` for left and `sampleRightBuf` for right), because stock
 `GrainBuf` reads mono material. Both channel granulators receive the same
 trigger, read position, pitch and envelope for coherent stereo processing.
 `BufRd` separately reads the two file channels at a shared frame position
 and original rate; direct and granular signals mix before the existing stereo
-effects. Capture retains the original stereo-granule panning behavior from
-its mono history, and the record/feedback path continues to downmix to mono.
-
-The capture buffer is never overwritten by loading a file. In sample mode,
-its `RecordBuf` stops writing regardless of freeze, preserving its history.
-Returning to Capture restores that history and the previous freeze semantics.
-No request here expands or allocates stereo capture.
+effects. The `loaded` parameter gates playhead telemetry and the sequencer.
 
 `SoundFile` checks metadata; paired `Buffer.readChannel` operations load
 the complete file into memory, with a configurable session budget (default
@@ -206,7 +197,7 @@ verified on the Latitude 7300. See issue #17 for controlled profiling.
 
 ## Position reference
 
-Live audio input was removed: the instrument focuses on playing back long samples, tracks and stems. Position is an absolute address in the loaded file (or in the circular capture buffer used by the built-in test source). The server boots with zero hardware input channels. Scan Hz defaults to 0; modulation and scan are additive offsets.
+Live audio input was removed: the instrument focuses on playing back long samples, tracks and stems. Position is an absolute address in the loaded file. The server boots with zero hardware input channels. Scan Hz defaults to 0; modulation and scan are additive offsets.
 
 ### Device-independent performance controls
 
@@ -222,7 +213,7 @@ The four tracks share a single server-side fixed-4/4 musical timeline. A dedicat
 
 Global tempo is 30–300 BPM (120 default). A tempo change adjusts the phasor increment without resetting its phase. Pause stops musical-phase advancement and suppresses quantized grain events; resume continues from the held phase. An explicit reset trigger moves phase to bar 1, beat 1. When playing, reset generates a downbeat event; when paused, it sets phase to the downbeat without firing events. Engine stop/restart initializes a new transport at phase zero. Meter is fixed at four beats per bar in this prototype.
 
-Each track defaults to clockDivision=0 and keeps its original probabilistic Dust.kr grain triggering. Clock divisions of 1, 2, 4, 8 or 16 specify evenly spaced *grains per beat*. Grain onsets derive from audio-rate phase discontinuities. Changing a division mid-beat can cause an extra trigger; parameter changes are not yet bar-quantized. Free-mode direct file playback, capture, scan and granular read position remain independent of transport.
+Each track defaults to clockDivision=0 and keeps its original probabilistic Dust.kr grain triggering. Clock divisions of 1, 2, 4, 8 or 16 specify evenly spaced *grains per beat*. Grain onsets derive from audio-rate phase discontinuities. Changing a division mid-beat can cause an extra trigger; parameter changes are not yet bar-quantized. Free-mode direct file playback, scan and granular read position remain independent of transport.
 
 Each of four per-track modulators independently defaults to *free-running Hz* mode. Optional modNSyncDivision controls accept 1, 2, 4, 8 or 16 **cycles per four-beat bar** (or 0 for Hz mode). Sine/triangle waves derive phase from the shared clock; step/smooth-random and decay-envelope sources trigger on shared subdivisions. Smooth-random interpolation time and envelope decay are fixed in seconds for now; they do not scale with tempo. During transport pause, periodic phase is held and new grid events cease, but existing envelopes and smoothing tails may decay.
 

@@ -10,7 +10,7 @@
 ~erroneusModTargetNames = [
     "Off", "Position", "Density", "Grain length", "Grain pitch",
     "Scan speed", "Position drift", "Grain mix", "Resonance mix",
-    "Resonator pitch", "Resonator decay", "Drive", "Reverb", "Feedback"
+    "Resonator pitch", "Resonator decay", "Drive", "Reverb"
 ];
 
 ~erroneusModDefaultStates = {

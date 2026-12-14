@@ -36,9 +36,9 @@ try({
     ];
     4.do({ |i|
         var args = [
-            \out, 20, \clockPhaseBus, 10, \buf, 3, \voice, i,
-            \sampleBuf, 0, \sampleRightBuf, 0, \sampleMode, 1,
-            \grainMix, 0, \ringMix, 0, \drive, 0, \space, 0, \feedback, 0,
+            \out, 20, \clockPhaseBus, 10, \voice, i,
+            \sampleBuf, 0, \sampleRightBuf, 0, \loaded, 1,
+            \grainMix, 0, \ringMix, 0, \drive, 0, \space, 0,
             \seqTimeBuf, 1, \seqParamBuf, 2
         ];
         // Track 1 uses the SynthDef default; the other tracks start muted.
