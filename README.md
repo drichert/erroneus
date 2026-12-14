@@ -131,6 +131,24 @@ Use **Launch loaded stems** in the sample panel or evaluate:
 
 **Memory note:** while replacing a sample, old and new buffers overlap temporarily, so a replacement near the memory limit may be rejected. Unload or raise the budget if sufficient physical RAM is available. This is an in-RAM instrument, not a disk-streaming stem player.
 
+### Playback regions, rate and edge fades
+
+Selected waveform regions decide what direct playback plays. With nothing selected the whole file plays (Retrigger starts at the snapped start position, as before).
+
+- **Retrigger** plays one selected region per loop, cycling through them in file order, and stops at the region end (silence until the next boundary if the region is shorter than the loop).
+- **Sync** stretches one region per loop to fill it, cycling the same way.
+- **Free** loops from the start of the first selected region to the end of the last.
+- **Stem** ignores regions and plays the whole file.
+
+The region for a given loop comes from the shared clock, so a clock reset always starts on the first region. Up to 64 regions are used.
+
+**Rate** (-4 to 4) sets the direct playback speed for Free and Retrigger; a negative rate plays each region backwards from its end. Sync uses only its sign. **Fade ms** (0-50, default 2) fades in and out at region edges to remove clicks at cut points; 0 gives hard cuts. Neither affects the granular path or the step sequencer.
+
+```supercollider
+~erroneusSetDirectRate.value(0, -1);   // track 1 plays its regions backwards
+~erroneusSetEdgeFade.value(0, 0);      // hard cuts
+```
+
 ### Position reference
 
 Position is an absolute fraction of the loaded file. Scan and drift offset it; Scan Hz defaults to 0.
@@ -177,7 +195,7 @@ Choose Grain sync for the selected track: Free (Dust), quarter, eighth, sixteent
 
 ### Deterministic sample playback
 
-The sample panel includes Free, Sync (resample), Retrigger and Stem (native) modes. Sync/Retrigger support loop lengths of 1, 2, 4, 8, 16, 32 or 64 beats. Free retains the original independent loop. Sync fits the entire loaded sample into the chosen duration, changing pitch with speed. Retrigger waits for the next matching grid boundary and plays the file at its original rate, truncating at the next boundary or leaving silence if it ends early. Stem loops the complete file at native rate, including beyond 64 beats. Sync, Retrigger and Stem follow transport pause. Clock reset also rewinds stems. The click is off by default; use Click on and Reset clock in the sample panel.
+The sample panel includes Free, Sync (resample), Retrigger and Stem (native) modes. Sync/Retrigger support loop lengths of 1/4, 1/2, 1, 2, 4, 8, 16, 32 or 64 beats. Free retains the original independent loop. Sync fits the entire loaded sample into the chosen duration, changing pitch with speed. Retrigger waits for the next matching grid boundary and plays the file at its original rate, truncating at the next boundary or leaving silence if it ends early. Stem loops the complete file at native rate, including beyond 64 beats. Sync, Retrigger and Stem follow transport pause. Clock reset also rewinds stems. The click is off by default; use Click on and Reset clock in the sample panel.
 
 For timing tests, load a trimmed drum loop, set Grain Mix, resonance mix, reverb and modulation depths to zero, select Sync and the correct number of beats, turn on the click, then reset the clock. Use a second loop with the same or another supported beat length. Change BPM and listen for alignment. Switch to Retrigger to compare native-rate playback. Direct sample playback is independent of the grain position, pitch, density and Dust trigger controls. Sync is resampling, not pitch-preserving stretching. Mode/length changes can jump the playhead and click; the current implementation is not a quantized launch system. Loop lengths are deliberately restricted to powers of two.
 

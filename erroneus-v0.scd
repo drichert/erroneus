@@ -123,7 +123,7 @@
 };
 
 // Loop lengths divide the master 64-beat cycle exactly.
-~erroneusLoopBeats = [1, 2, 4, 8, 16, 32, 64];
+~erroneusLoopBeats = [0.25, 0.5, 1, 2, 4, 8, 16, 32, 64];
 ~erroneusSetSamplePlayback = { |track, mode = 0, beats = 4|
     if(~erroneusSampleValidTrack.value(track) and: {
         [0, 1, 2, 3].includes(mode) and: { ~erroneusLoopBeats.includes(beats) }
@@ -132,8 +132,50 @@
         ~erroneusPlaybackModes[track] = mode;
         ~erroneusPlaybackBeats[track] = beats;
         ~erroneusSampleNotify.value;
-    }, { "Choose track 0-3, mode 0 free / 1 sync / 2 retrigger / 3 stem, and 1-64 power-of-two beats.".warn; });
+    }, { "Choose track 0-3, mode 0 free / 1 sync / 2 retrigger / 3 stem, and 0.25-64 power-of-two beats.".warn; });
 };
+// ---- Playback regions and direct-playback shape (#19) ----
+// The selected waveform regions become the track's direct-playback regions.
+// Each track owns a fixed 64-pair table, rewritten in place, so a selection
+// change never reallocates. No selection plays the whole file.
+~erroneusRegionMax = 64;
+~erroneusRegionPush = { |track|
+    var spans, table;
+    if(~erroneusSampleValidTrack.value(track) and: { ~erroneusRegionBuffers.notNil }, {
+        spans = if(~erroneusWaveformSelectedSpans.notNil, {
+            ~erroneusWaveformSelectedSpans.value(track)
+        }, { [] });
+        spans = spans.sort({ |a, b| a[0] <= b[0] }).keep(~erroneusRegionMax);
+        table = ~erroneusRegionBuffers[track];
+        Server.default.makeBundle(nil, {
+            if(spans.size > 0, { table.setn(0, spans.flatten); });
+            ~erroneusTracks[track].set(\regionCount, spans.size);
+        });
+        ~erroneusRegionCounts[track] = spans.size;
+    });
+};
+
+// rate: signed direct playback rate, -4..4 (negative = reverse). Sync mode
+// uses only the sign: it always fills the loop with the region.
+~erroneusSetDirectRate = { |track, rate = 1|
+    if(~erroneusSampleValidTrack.value(track) and: { rate.isNumber }, {
+        rate = rate.clip(-4, 4);
+        ~erroneusTracks[track].set(\directRate, rate);
+        ~erroneusDirectRates[track] = rate;
+        ~erroneusSampleNotify.value;
+    }, { "Choose track 0-3 and a rate between -4 and 4.".warn; });
+};
+
+// ms: fade length at region edges, 0-50 ms (0 = hard cuts).
+~erroneusSetEdgeFade = { |track, ms = 2|
+    if(~erroneusSampleValidTrack.value(track) and: { ms.isNumber }, {
+        ms = ms.clip(0, 50);
+        ~erroneusTracks[track].set(\fadeMs, ms);
+        ~erroneusEdgeFades[track] = ms;
+        ~erroneusSampleNotify.value;
+    }, { "Choose track 0-3 and a fade of 0-50 ms.".warn; });
+};
+
 ~erroneusSetMetronome = { |level = 0|
     if(~erroneusMetronome.notNil and: { level.isNumber and: { level >= 0 and: { level <= 0.15 } } }, {
         ~erroneusMetronome.set(\amp, level);
@@ -271,7 +313,8 @@
          mod2Wave = 2, mod2Target = 0, mod2Rate = 0.30, mod2Depth = 0, mod2SyncDivision = 0,
          mod3Wave = 3, mod3Target = 0, mod3Rate = 0.60, mod3Depth = 0, mod3SyncDivision = 0,
          mod4Wave = 4, mod4Target = 0, mod4Rate = 1.00, mod4Depth = 0, mod4SyncDivision = 0,
-         seqOn = 0, seqTimeBuf = 0, seqParamBuf = 0, seqBeats = 4, bpm = 120, meterEnabled = 0, playheadEnabled = 0|
+         seqOn = 0, seqTimeBuf = 0, seqParamBuf = 0, seqBeats = 4, bpm = 120, meterEnabled = 0, playheadEnabled = 0,
+         regionBuf = 0, regionCount = 0, directRate = 1, fadeMs = 2|
 
         var material, sampleDirect;
         var sampleGrains, stemFrame, readFrame;
@@ -289,6 +332,8 @@
         var seqActive, seqBeatNow, seqDelta, seqResync, seqPos, seqIdx, seqTrig, seqRow, seqRatio;
         var seqElapsed, seqSecsPerBeat, seqRegionSecs, seqGateSecs, seqRawFrame, seqGate;
         var seqEnv, seqFrame, seqGrainRatio;
+        var hasRegion, beatCount, loopBeats, regionIdx, regionStart, regionEnd, regionLen;
+        var unionStart, unionEnd, rate, reverse, retriggerOffset, fadeFrames, edgeGain;
 
         // All four tracks read a single server-owned phase timeline.
         // Ordered clock node supplies current-block samples on these buses.
@@ -372,7 +417,37 @@
         activeBuf = sampleBuf;
         activeRightBuf = sampleRightBuf;
         sampleFrames = BufFrames.kr(activeBuf).max(2);
-        samplePhase = Phasor.ar(0, BufRateScale.kr(activeBuf), 0, sampleFrames);
+        // Playback regions (#19). regionBuf holds regionCount [startFrame, endFrame]
+        // pairs, ascending; 0 regions means the whole file. Sync and Retrigger
+        // take one region per loop, chosen from the shared 64-beat phase, so a
+        // transport reset always starts on the first region. Free loops the
+        // span from the first region's start to the last region's end.
+        hasRegion = regionCount > 0.5;
+        beatCount = A2K.kr(clockSignals[4]);
+        loopBeats = sampleBeats.clip(0.25, 64);
+        regionIdx = ((beatCount / loopBeats).floor % regionCount.max(1)) * hasRegion;
+        regionStart = Select.kr(hasRegion, [
+            startOffset.clip(0, 1) * sampleFrames,
+            BufRd.kr(1, regionBuf, regionIdx * 2, 0, 1)
+        ]).clip(0, sampleFrames - 2);
+        regionEnd = Select.kr(hasRegion, [
+            sampleFrames,
+            BufRd.kr(1, regionBuf, (regionIdx * 2) + 1, 0, 1)
+        ]).clip(regionStart + 1, sampleFrames);
+        unionStart = Select.kr(hasRegion, [0, BufRd.kr(1, regionBuf, 0, 0, 1)]).clip(0, sampleFrames - 2);
+        unionEnd = Select.kr(hasRegion, [
+            sampleFrames,
+            BufRd.kr(1, regionBuf, ((regionCount.max(1) - 1) * 2) + 1, 0, 1)
+        ]).clip(unionStart + 1, sampleFrames);
+        // Signed direct rate: negative plays backwards. Sync uses only its sign.
+        rate = directRate.clip(-4, 4);
+        rate = Select.kr(rate.abs < 0.01, [rate, 0.01]);
+        reverse = rate < 0;
+        samplePhase = Phasor.ar(
+            T2A.ar((Changed.kr(unionStart) + Changed.kr(unionEnd) + Changed.kr(reverse)).clip(0, 1)),
+            BufRateScale.kr(activeBuf) * rate, unionStart, unionEnd,
+            Select.kr(reverse, [unionStart, unionEnd - 1])
+        );
         // Full-file stem mode runs at native speed, independent of the clock's
         // 64-beat grid cycle. A shared reset starts all armed stems at frame 0;
         // transport pause holds their positions, with no truncated loop.
@@ -384,24 +459,42 @@
             startOffset.clip(0, 1) * sampleFrames
         );
         // Every supported loop length divides the shared 64-beat phase.
-        // Sync resamples to fill the loop; retrigger keeps native pitch/speed.
-        loopPhase = (clockSignals[4] / sampleBeats.clip(1, 64)).frac;
+        // Sync resamples the region to fill the loop; retrigger reads it at the
+        // direct rate from its start (or its end, reversed).
+        loopPhase = (clockSignals[4] / loopBeats).frac;
         loopTrigger = ((HPZ1.ar(loopPhase) < -0.1) + clockSignals[2]).clip(0, 1) * clockSignals[3];
-        syncedFrame = loopPhase * sampleFrames;
-        retriggerFrame = (startOffset.clip(0, 1) * sampleFrames)
-            + Sweep.ar(loopTrigger, SampleRate.ir * BufRateScale.kr(activeBuf) * clockSignals[3]);
+        regionLen = regionEnd - regionStart;
+        syncedFrame = regionStart + (Select.ar(reverse, [loopPhase, 1 - loopPhase]) * regionLen);
+        retriggerOffset = Sweep.ar(loopTrigger,
+            SampleRate.ir * BufRateScale.kr(activeBuf) * rate.abs * clockSignals[3]);
+        retriggerFrame = Select.ar(reverse, [
+            regionStart + retriggerOffset,
+            (regionEnd - 1) - retriggerOffset
+        ]);
         retriggerGate = SetResetFF.ar(loopTrigger,
             (T2A.ar((Changed.kr(samplePlayback) + Changed.kr(sampleBeats) + Changed.kr(activeBuf) + Changed.kr(sampleOn)).clip(0, 1))
                 + (clockSignals[2] * (1 - clockSignals[3]))).clip(0, 1) * (1 - loopTrigger));
         playbackGate = Select.ar(samplePlayback.clip(0, 3), [
             DC.ar(1), clockSignals[3],
-            clockSignals[3] * retriggerGate * (retriggerFrame < sampleFrames),
+            clockSignals[3] * retriggerGate * (retriggerOffset < regionLen),
             clockSignals[3] // Hold playhead and mute output during pause
         ]);
         readFrame = Select.ar(samplePlayback.clip(0, 3), [
-            samplePhase, syncedFrame, retriggerFrame.clip(0, sampleFrames - 1),
+            samplePhase, syncedFrame, retriggerFrame.clip(regionStart, regionEnd - 1),
             stemFrame
         ]);
+        // Short linear fades at the playing region's edges remove clicks at cut
+        // points without a grain window; fadeMs 0 plays hard edges. Stem mode
+        // plays the whole file and is not faded.
+        fadeFrames = (fadeMs.clip(0, 50) * 0.001 * SampleRate.ir * BufRateScale.kr(activeBuf) * rate.abs).max(1);
+        edgeGain = Select.ar(samplePlayback.clip(0, 3), [
+            min((readFrame - unionStart) / fadeFrames, (unionEnd - readFrame) / fadeFrames),
+            min((readFrame - regionStart) / fadeFrames, (regionEnd - readFrame) / fadeFrames),
+            min((readFrame - regionStart) / fadeFrames, (regionEnd - readFrame) / fadeFrames),
+            DC.ar(1)
+        ]).clip(0, 1);
+        edgeGain = Select.ar(fadeMs > 0, [DC.ar(1), edgeGain]);
+        playbackGate = playbackGate * edgeGain;
         // Step sequencer voice. With ~erroneusSequencerInSynth = false the SynthDef is
         // built without any sequencer UGens (an A/B switch for CPU comparisons).
         // Otherwise seqOn = 0 leaves every path below untouched.
@@ -594,7 +687,7 @@
         ~erroneusSampleStatus[track] = "No sample loaded";
         // Restore valid buffer IDs before any asynchronous release.
         ~erroneusTracks[track].set(
-            \loaded, 0,
+            \loaded, 0, \regionCount, 0,
             \sampleBuf, ~erroneusIdleBuffers[track].bufnum,
             \sampleRightBuf, ~erroneusIdleBuffers[track].bufnum
         );
@@ -635,7 +728,10 @@
         ~erroneusTracks[track].set(
             \sampleBuf, left.bufnum,
             \sampleRightBuf, (right ? left).bufnum,
-            \loaded, 1
+            \loaded, 1,
+            // Old regions describe the previous file; the selection is cleared
+            // when the new file's analysis replaces the old one.
+            \regionCount, 0
         );
         ~erroneusSampleNotify.value;
         ~erroneusSampleFreeLater.value(old, oldRight, oldBytes, session);
@@ -807,6 +903,13 @@
         ~erroneusMixBus.free;
         ~erroneusMixBus = nil;
     });
+    if(~erroneusRegionBuffers.notNil, {
+        ~erroneusRegionBuffers.do(_.free);
+        ~erroneusRegionBuffers = nil;
+    });
+    ~erroneusRegionCounts = nil;
+    ~erroneusDirectRates = nil;
+    ~erroneusEdgeFades = nil;
     if(~erroneusSeqIdleBuffers.notNil, {
         ~erroneusSeqIdleBuffers.do({ |pair| pair.do(_.free); });
         ~erroneusSeqIdleBuffers = nil;
@@ -877,6 +980,7 @@
             ~erroneusSeqIdleBuffers = Array.fill(4, {
                 [Buffer.alloc(s, 1024, 1), Buffer.alloc(s, 1024 * 8, 1)]
             });
+            ~erroneusRegionBuffers = Array.fill(4, { Buffer.alloc(s, ~erroneusRegionMax * 2, 1) });
             s.sync;
 
             ~erroneusClockPhaseBus = Bus.audio(s, 5);
@@ -900,7 +1004,8 @@
                     \pitch, [1, 0.5, 1.5, -0.75][i],
                     \bpm, ~erroneusBPM,
                     \seqTimeBuf, ~erroneusSeqIdleBuffers[i][0].bufnum,
-                    \seqParamBuf, ~erroneusSeqIdleBuffers[i][1].bufnum
+                    \seqParamBuf, ~erroneusSeqIdleBuffers[i][1].bufnum,
+                    \regionBuf, ~erroneusRegionBuffers[i].bufnum
                 ])
             });
 
@@ -921,6 +1026,9 @@
             ~erroneusTrackDivisions = Array.fill(4, { 0 });
             ~erroneusTrackMutes = Array.fill(4, 0);
             ~erroneusPlaybackBeats = Array.fill(4, { 4 });
+            ~erroneusRegionCounts = Array.fill(4, { 0 });
+            ~erroneusDirectRates = Array.fill(4, { 1 });
+            ~erroneusEdgeFades = Array.fill(4, { 2 });
             ~erroneusSampleGeneration = Array.fill(4, { 0 });
             ~erroneusSampleStatus = Array.fill(4, { "No sample loaded" });
             ~erroneusRefreshMetering.value;

@@ -24,8 +24,11 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
         thisProcess.nowExecutingPath.dirname +/+ "erroneus-sequence.scd"
     );
 });
+// Every selection change lands here: the sequencer steps follow the selected
+// regions, and so does direct playback (Free/Sync/Retrigger).
 ~erroneusSeqFollow = { |track|
     if(~erroneusSeqSyncTrack.notNil, { ~erroneusSeqSyncTrack.value(track); });
+    if(~erroneusRegionPush.notNil, { ~erroneusRegionPush.value(track); });
 };
 
 ~erroneusWaveformColors = (
@@ -314,6 +317,10 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 ~erroneusSamplePlaybackMenus[index].value_(~erroneusPlaybackModes[index]);
                 ~erroneusSampleBeatMenus[index].value_(~erroneusLoopBeats.indexOf(~erroneusPlaybackBeats[index]));
             });
+            if(~erroneusDirectRates.notNil and: { ~erroneusSampleRateBoxes.notNil }, {
+                ~erroneusSampleRateBoxes[index].value_(~erroneusDirectRates[index]);
+                ~erroneusSampleFadeBoxes[index].value_(~erroneusEdgeFades[index]);
+            });
         });
     });
 };
@@ -344,6 +351,8 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             labels = Array.newClear(4);
             ~erroneusSamplePlaybackMenus = Array.newClear(4);
             ~erroneusSampleBeatMenus = Array.newClear(4);
+            ~erroneusSampleRateBoxes = Array.newClear(4);
+            ~erroneusSampleFadeBoxes = Array.newClear(4);
             ~erroneusWaveformViews = Array.newClear(4);
             ~erroneusWaveformSliders = Array.newClear(4);
             ~erroneusWaveformScrolls = Array.newClear(4);
@@ -386,7 +395,20 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                     ~erroneusUnloadSample.value(index);
                 });
 
-                statusLabel = StaticText(window, Rect(540, y, 400, 30));
+                // Direct playback shape: signed rate (negative = reverse) and
+                // region edge fade. Selected regions set what plays.
+                StaticText(window, Rect(540, y + 4, 34, 22)).string_("Rate");
+                ~erroneusSampleRateBoxes[index] = NumberBox(window, Rect(574, y + 2, 52, 24))
+                    .clipLo_(-4).clipHi_(4).step_(0.05).scroll_step_(0.05).decimals_(2).value_(1)
+                    .toolTip_("Direct playback rate; negative plays the region backwards")
+                    .action_({ |box| ~erroneusSetDirectRate.value(index, box.value); });
+                StaticText(window, Rect(632, y + 4, 54, 22)).string_("Fade ms");
+                ~erroneusSampleFadeBoxes[index] = NumberBox(window, Rect(686, y + 2, 44, 24))
+                    .clipLo_(0).clipHi_(50).step_(0.5).scroll_step_(0.5).decimals_(1).value_(2)
+                    .toolTip_("Fade at region edges (0 = hard cuts)")
+                    .action_({ |box| ~erroneusSetEdgeFade.value(index, box.value); });
+                statusLabel = StaticText(window, Rect(738, y, 206, 30))
+                    .font_(Font.default.copy.size_(11));
                 labels[index] = statusLabel;
                 playbackMenu = PopUpMenu(window, Rect(92, y + 34, 145, 25));
                 playbackMenu.items_(["Free", "Sync (resample)", "Retrigger", "Stem (native)"]);
@@ -533,6 +555,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             note.string_(
                 "Load complete WAV/AIFF files (mono/stereo); no silent truncation.\n"
                 ++ "Stem: native pitch, full-file loop, shared downbeat/reset and transport pause.\n"
+                ++ "Selected regions drive Free (loops first-to-last), Sync and Retrigger (one region per loop, in order); none selected = whole file.\n"
                 ++ "Launch loaded stems aligns every loaded track. "
                 ++ "Sample memory budget: " ++ ~erroneusSampleMemoryBudgetMiB.asString ++ " MiB.\n"
                 ++ "Waveform: click selects, ctrl-click toggles, shift-click extends. Wheel zooms, shift-wheel or right-drag pans.\n"
@@ -550,6 +573,8 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 ~erroneusSampleLabels = nil;
                 ~erroneusSamplePlaybackMenus = nil;
                 ~erroneusSampleBeatMenus = nil;
+                ~erroneusSampleRateBoxes = nil;
+                ~erroneusSampleFadeBoxes = nil;
                 ~erroneusWaveformViews = nil;
                 ~erroneusWaveformSliders = nil;
                 ~erroneusWaveformScrolls = nil;
