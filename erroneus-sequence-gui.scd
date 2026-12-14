@@ -67,9 +67,21 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
     }, { nil })
 };
 
+// Step (slot index) the server sequencer is on, or nil when it is not playing
+// this track's sequence or the report is stale (engine stopped, sample replaced).
+~erroneusSeqGuiPlayingSlot = {
+    var ph, seq;
+    ph = if(~erroneusPlayheadValues.notNil, { ~erroneusPlayheadValues[~erroneusSeqGuiTrack] }, { nil });
+    if(ph.notNil and: { ph[6] > 0.5 } and: { (SystemClock.seconds - ph[7]) < 0.3 }, {
+        seq = ~erroneusSeqGuiSeq.value;
+        (ph[5] / (1 / seq[\stepDiv])).floor.asInteger.clip(0, ~erroneusSeqActiveLength.value(seq) - 1)
+    }, { nil })
+};
+
 ~erroneusSeqGuiDraw = { |view|
-    var seq, total, len, step, label, rect, color, region, dropRect;
+    var seq, total, len, step, label, rect, color, region, dropRect, playing;
     seq = ~erroneusSeqGuiSeq.value;
+    playing = ~erroneusSeqGuiPlayingSlot.value;
     len = ~erroneusSeqActiveLength.value(seq);
     total = max(len, seq[\steps].size).min(~erroneusSeqGuiCols * ~erroneusSeqGuiRowsMax);
     Pen.font = Font.default.copy.size_(11);
@@ -111,6 +123,15 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 Pen.strokeRect(rect.insetBy(1, 1));
             });
         });
+    });
+    // Step the engine is playing right now.
+    if(playing.notNil and: { playing < total }, {
+        rect = ~erroneusSeqGuiCellRect.value(playing);
+        Pen.color = Color.new255(120, 230, 150, 70);
+        Pen.fillRect(rect);
+        Pen.color = Color.new255(120, 230, 150);
+        Pen.width = 3;
+        Pen.strokeRect(rect.insetBy(1, 1));
     });
     // Length marker and drag insertion line.
     if(seq[\autoLength].not and: { len < total }, {
@@ -441,7 +462,22 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 { unicode == 25 } { ~erroneusSeqGuiEdit.value({ |q| ~erroneusSeqRedo.value(q); }); };
             });
 
+            // Redraw the strip only when the playing step changes.
+            ~erroneusSeqGuiLastSlot = nil;
+            if(~erroneusSubscribePlayheads.notNil, {
+                ~erroneusSubscribePlayheads.value(\sequencerStrip, { |index|
+                    var slot;
+                    if(index == ~erroneusSeqGuiTrack and: { ~erroneusSeqGuiStrip.notNil }, {
+                        slot = ~erroneusSeqGuiPlayingSlot.value;
+                        if(slot != ~erroneusSeqGuiLastSlot, {
+                            ~erroneusSeqGuiLastSlot = slot;
+                            ~erroneusSeqGuiStrip.refresh;
+                        });
+                    });
+                });
+            });
             window.onClose_({
+                if(~erroneusUnsubscribePlayheads.notNil, { ~erroneusUnsubscribePlayheads.value(\sequencerStrip); });
                 ~erroneusSeqGuiWindow = nil;
                 ~erroneusSeqGuiStrip = nil;
                 ~erroneusSeqGuiDragFrom = nil;

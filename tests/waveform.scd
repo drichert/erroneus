@@ -80,6 +80,49 @@ thisProcess.interpreter.executeFile("erroneus-waveform.scd");
         if(entry[\selected] != [1, 4], { Error("Toggle must build a multi-region selection").throw; });
         ~erroneusWaveformSelect.value(entry, 4, \toggle);
         if(entry[\selected] != [1], { Error("Toggle must deselect").throw; });
+        // Manual marker editing survives re-detection.
+        ~erroneusWaveformSensitivityProbe = entry[\onsets].copy;
+        ~erroneusWaveformAddMarker.value(entry, 100000);
+        if(entry[\onsets].includes(100000).not, { Error("Added marker missing").throw; });
+        ~erroneusWaveformRemoveMarker.value(entry, ~erroneusWaveformSensitivityProbe[0]);
+        if(entry[\onsets].includes(~erroneusWaveformSensitivityProbe[0]), { Error("Detected marker not removed").throw; });
+        ~erroneusWaveformMoveMarker.value(entry, 100000, 120000);
+        if(entry[\onsets].includes(100000) or: { entry[\onsets].includes(120000).not }, { Error("Marker move failed").throw; });
+        if(~erroneusWaveformMoveMarker.value(entry, 120000, ~erroneusWaveformSensitivityProbe[1]) != 120000, {
+            Error("Marker must not move onto another marker").throw;
+        });
+        if(~erroneusWaveformNearestMarker.value(entry, 120010, 50) != 120000, { Error("Nearest marker lookup failed").throw; });
+        if(~erroneusWaveformNearestMarker.value(entry, 130000, 50).notNil, { Error("Nearest marker must respect the grab radius").throw; });
+        // Dragging a detected marker is tracked and resyncs to its transient.
+        ~erroneusWaveformSensitivityProbe = entry[\detected].copy;
+        ~erroneusWaveformMoveMarker.value(entry, ~erroneusWaveformSensitivityProbe[2], ~erroneusWaveformSensitivityProbe[2] + 700);
+        if(entry[\moves] != [[~erroneusWaveformSensitivityProbe[2], ~erroneusWaveformSensitivityProbe[2] + 700]], {
+            Error("Moving a detected marker must be recorded").throw;
+        });
+        ~erroneusWaveformMoveMarker.value(entry, ~erroneusWaveformSensitivityProbe[2] + 700, ~erroneusWaveformSensitivityProbe[2] + 900);
+        if(entry[\moves].size != 1 or: { entry[\moves][0][0] != ~erroneusWaveformSensitivityProbe[2] }, {
+            Error("A second drag must keep the original transient").throw;
+        });
+        if(~erroneusWaveformResync.value(entry) != 1 or: { entry[\moves].size != 0 }, { Error("Resync must clear the move").throw; });
+        if(entry[\onsets].includes(~erroneusWaveformSensitivityProbe[2]).not
+            or: { entry[\onsets].includes(~erroneusWaveformSensitivityProbe[2] + 900) }, {
+            Error("Resync must return the marker to its transient").throw;
+        });
+        ~erroneusWaveformMoveMarker.value(entry, ~erroneusWaveformSensitivityProbe[2], ~erroneusWaveformSensitivityProbe[2] + 500);
+        ~erroneusWaveformMoveMarker.value(entry, ~erroneusWaveformSensitivityProbe[2] + 500, ~erroneusWaveformSensitivityProbe[2]);
+        if(entry[\moves].size != 0, { Error("Dragging back onto the transient must clear the move").throw; });
+        // Manual (non-detected) markers are never resynced.
+        if(~erroneusWaveformResync.value(entry, 120000) != 0, { Error("Manual markers have no transient to resync to").throw; });
+        entry[\sensitivity] = 0.2;
+        ~erroneusWaveformRecompute.value(entry);
+        if(entry[\onsets].includes(120000).not or: { entry[\onsets].includes(~erroneusWaveformSensitivityProbe[0]) }, {
+            Error("Manual edits lost on re-detection").throw;
+        });
+        ~erroneusWaveformAddMarker.value(entry, ~erroneusWaveformSensitivityProbe[0]);
+        if(entry[\onsets].includes(~erroneusWaveformSensitivityProbe[0]).not or: { entry[\removed].size != 0 }, {
+            Error("Re-adding a removed detected marker must clear the removal").throw;
+        });
+        if(entry[\onsets] != entry[\onsets].copy.sort, { Error("Onsets must stay sorted").throw; });
         entry[\sensitivity] = 1.0;
         ~erroneusWaveformRecompute.value(entry);
         if(entry[\selected].size != 0, { Error("Recompute must clear selection").throw; });
