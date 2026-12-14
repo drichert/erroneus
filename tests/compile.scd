@@ -75,8 +75,8 @@ try({
     if(~erroneusOpenModGUI.isNil, {
         Error("Erroneus modulation GUI function was not loaded").throw;
     });
-    if(~erroneusModTargetNames.size != 14, {
-        Error("Expected Off plus 13 modulation destinations").throw;
+    if(~erroneusModTargetNames.size != 13, {
+        Error("Expected Off plus 12 modulation destinations").throw;
     });
     if(~erroneusModControlName.value(0, \wave) != \mod1Wave, {
         Error("Modulator control naming mismatch").throw;
@@ -91,11 +91,11 @@ try({
     });
     "ERRONEUS_MOD_COMPILE_OK".postln;
     // The sample manager lives in erroneus-v0.scd and uses the same
-    // independently allocated capture buffers regardless of file selection.
-    if(~erroneusLoadSample.isNil or: { ~erroneusUseSample.isNil }, {
+    // idle placeholder buffers for unloaded tracks.
+    if(~erroneusLoadSample.isNil, {
         Error("Sample loading API was not installed").throw;
     });
-    if(~erroneusUseCapture.isNil or: { ~erroneusUnloadSample.isNil }, {
+    if(~erroneusUnloadSample.isNil, {
         Error("Sample buffer lifecycle API was not installed").throw;
     });
     if(~erroneusSampleMaxFrames != 16777216, {

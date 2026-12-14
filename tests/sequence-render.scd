@@ -37,9 +37,9 @@ try({
             [0.0, [\g_new, 1]],
             // Phase bus 10 is private (outputs 0-1, inputs 2-3).
             [0.0, [\s_new, \erroneusClock, 1000, 0, 1, \phaseBus, 10, \bpm, 120]],
-            [0.01, [\s_new, \erroneusTrack, 1001, 1, 1, \clockPhaseBus, 10, \buf, 3,
-                \sampleBuf, 0, \sampleRightBuf, 0, \sampleMode, 1, \grainMix, 0, \ringMix, 0,
-                \drive, 0, \space, 0, \feedback, 0, \amp, 0.5,
+            [0.01, [\s_new, \erroneusTrack, 1001, 1, 1, \clockPhaseBus, 10,
+                \sampleBuf, 0, \sampleRightBuf, 0, \loaded, 1, \grainMix, 0, \ringMix, 0,
+                \drive, 0, \space, 0, \amp, 0.5,
                 \seqOn, 1, \seqTimeBuf, 1, \seqParamBuf, 2, \seqBeats, table[\beats], \bpm, 120]],
             [4.0, [\c_set, 0, 0]]
         ]);

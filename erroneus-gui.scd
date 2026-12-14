@@ -24,7 +24,6 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
     [\ringTime,  "Ring decay",   0.02,    0.8,  \exp, 0.15],
     [\drive,     "Drive",        0.0,     1.0,  \lin, 0.15],
     [\space,     "Reverb",       0.0,     1.0,  \lin, 0.35],
-    [\feedback,  "Feedback",     0.0,    0.85,  \lin, 0.2],
     [\evolve,    "Random evolve", 0.0,    1.0,  \lin, 0.25]
 ];
 
@@ -151,7 +150,6 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 ~erroneusGuiValues[i].keysValuesDo({ |key, value|
                     ~erroneusTracks[i].set(key, value);
                 });
-                ~erroneusTracks[i].set(\freeze, 0);
                 ~erroneusSetTrackDivision.value(i, 0);
                 ~erroneusGuiRefresh.value;
             });
@@ -167,8 +165,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             silenceButton.action_({
                 4.do({ |i|
                     ~erroneusGuiValues[i][\amp] = 0;
-                    ~erroneusGuiValues[i][\feedback] = 0;
-                    ~erroneusTracks[i].set(\amp, 0, \feedback, 0);
+                    ~erroneusTracks[i].set(\amp, 0);
                 });
                 ~erroneusGuiRefresh.value;
             });
@@ -218,13 +215,13 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 });
                 rows.add([key, slider, readout, spec]);
             };
-            ~erroneusGuiSpecs.copyRange(1, 14).do({ |entry, index|
+            ~erroneusGuiSpecs.copyRange(1, 13).do({ |entry, index|
                 rowFactory.value(entry, index);
             });
 
             footer = StaticText(window, Rect(18, 661, 755, 61));
             footer.string_(
-                "Position = absolute location in the loaded file / capture buffer.\n"
+                "Position = absolute location in the loaded file.\n"
                 ++ "Scan Hz 0 holds that position.\n"
                 ++ "SILENCE ALL mutes every track; values here reflect panel changes only."
             );

@@ -379,6 +379,8 @@
             entry = ~erroneusWaveforms[track];
             if(entry.notNil and: { entry[\key] != key }, {
                 ~erroneusWaveforms[track] = nil;
+                // A replaced sample's last playhead frame is meaningless.
+                if(~erroneusPlayheadValues.notNil, { ~erroneusPlayheadValues[track] = nil; });
                 entry = nil;
                 changed = true;
             });
