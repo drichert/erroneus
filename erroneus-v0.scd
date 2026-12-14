@@ -204,7 +204,8 @@
     ~erroneusRefreshMetering.value;
 };
 
-// Playhead reports: [directFrame, grainFrame, playbackMode, grainMix, gate, receivedAt] per track,
+// Playhead reports: [directFrame, grainFrame, playbackMode, grainMix, gate,
+// sequencePositionBeats, sequencerActive, receivedAt] per track,
 // only while a subscriber (the waveform view) exists.
 ~erroneusPlayheadValues = Array.fill(4, { nil });
 ~erroneusPlayheadClients = ~erroneusPlayheadClients ? IdentityDictionary.new;
@@ -218,7 +219,7 @@
     ~erroneusPlayheadClients[key] = action;
     if(~erroneusPlayheadReply.isNil, {
         ~erroneusPlayheadReply = OSCFunc({ |msg|
-            var index = msg[2].asInteger, nodeID = msg[1], values = msg.copyRange(3, 7) ++ [SystemClock.seconds];
+            var index = msg[2].asInteger, nodeID = msg[1], values = msg.copyRange(3, 9) ++ [SystemClock.seconds];
             {
                 if(~erroneusPlayheadClients.size > 0 and: { index >= 0 and: { index < 4 } } and: {
                     ~erroneusTracks.notNil and: { ~erroneusTracks[index].notNil and: {
@@ -452,6 +453,7 @@
             playbackGate = Select.ar(seqActive, [playbackGate, seqEnv * clockSignals[3]]);
         }, {
             seqActive = 0;
+            seqPos = DC.kr(0);
             seqEnv = DC.ar(1);
             seqFrame = DC.ar(0);
             seqGrainRatio = 1;
@@ -509,7 +511,8 @@
         // Report where the file is being read, only while a waveform view is open:
         // direct playhead frame and granular read frame, with the sample-mode flag.
         SendReply.kr(Impulse.kr(30) * playheadEnabled * sampleOn, '/erroneus/playhead',
-            [A2K.kr(readFrame), readPos * sampleFrames, samplePlayback.clip(0, 3), grainMix, A2K.kr(playbackGate)], voice);
+            [A2K.kr(readFrame), readPos * sampleFrames, samplePlayback.clip(0, 3), grainMix, A2K.kr(playbackGate),
+                seqPos, seqActive], voice);
 
         // Eight prototype resonator modes per channel.
         ring = Mix.fill(8, { |i|
@@ -789,8 +792,9 @@
 
 ~erroneusStop = {
     ~erroneusPlayheadValues = Array.fill(4, { nil });
-    // Redraw so waveform views drop their last playhead.
+    // Redraw so waveform and sequencer views drop their last playhead.
     if(~erroneusSampleNotify.notNil, { ~erroneusSampleNotify.value; });
+    if(~erroneusSeqGuiStrip.notNil, { { ~erroneusSeqGuiStrip.refresh; }.defer; });
     // Release synth readers before freeing the sample or idle buffers.
     if(~erroneusGroup.notNil, {
         ~erroneusGroup.free;

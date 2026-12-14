@@ -14,7 +14,13 @@
 //   hopFrames   frames per novelty-curve step
 //   novelty     FloatArray, positive log-energy flux, one value per hop
 //   sensitivity 0..1 (higher finds more onsets)
-//   onsets      Array of onset positions in frames (ascending)
+//   onsets      Array of onset positions in frames (ascending): the detected
+//               onsets plus manual additions, minus manual removals
+//   detected    Array of detector onsets (re-picked when sensitivity changes)
+//   moves       [detectedFrame, currentFrame] pairs for detected markers the
+//               user dragged; ~erroneusWaveformResync returns them to a transient
+//   added, removed  Manual edits as sorted frame arrays; they survive
+//               re-detection, so changing sensitivity never loses them
 //   selected    Array of selected region indices (ascending)
 //
 // Regions are the spans between consecutive boundaries, where boundaries are
@@ -93,14 +99,118 @@
     found.min(b.size - 2)
 };
 
+// Final onset list: detected plus manual additions, minus manual removals.
+~erroneusWaveformMerge = { |entry|
+    var removed = entry[\removed] ? Array.new;
+    entry[\onsets] = ((entry[\detected] ? Array.new) ++ (entry[\added] ? Array.new))
+        .reject({ |f| removed.includes(f) })
+        .select({ |f| (f > 0) and: { f < (entry[\frames] - 1) } })
+        .asSet.asArray.sort;
+    // Region indices no longer mean the same span after onsets change.
+    entry[\selected] = Array.new;
+    entry[\anchor] = nil;
+    entry
+};
+
 ~erroneusWaveformRecompute = { |entry|
-    entry[\onsets] = ~erroneusWaveformPickOnsets.value(
+    entry[\detected] = ~erroneusWaveformPickOnsets.value(
         entry[\novelty], entry[\hopFrames], entry[\sampleRate],
         entry[\sensitivity], entry[\frames]
     );
-    // Region indices no longer mean the same span after onsets change.
-    entry[\selected] = Array.new;
-    entry
+    ~erroneusWaveformMerge.value(entry)
+};
+
+// --- Manual marker editing. Positions are source frames. ---
+~erroneusWaveformAddMarker = { |entry, frame|
+    frame = frame.round.asInteger.clip(1, entry[\frames] - 2);
+    entry[\added] = entry[\added] ? Array.new;
+    entry[\removed] = entry[\removed] ? Array.new;
+    if(entry[\removed].includes(frame), {
+        entry[\removed] = entry[\removed].reject({ |f| f == frame });
+    }, {
+        if(entry[\onsets].includes(frame).not, {
+            entry[\added] = (entry[\added] ++ [frame]).asSet.asArray.sort;
+        });
+    });
+    ~erroneusWaveformMerge.value(entry);
+    frame
+};
+
+~erroneusWaveformRemoveMarker = { |entry, frame|
+    entry[\added] = entry[\added] ? Array.new;
+    entry[\removed] = entry[\removed] ? Array.new;
+    if(entry[\added].includes(frame), {
+        entry[\added] = entry[\added].reject({ |f| f == frame });
+    }, {
+        if(entry[\onsets].includes(frame), {
+            entry[\removed] = (entry[\removed] ++ [frame]).asSet.asArray.sort;
+        });
+    });
+    ~erroneusWaveformMerge.value(entry)
+};
+
+// Returns the new frame (clamped, never on top of another marker). Dragging a
+// detected marker (or one already dragged away from its transient) is recorded
+// in entry[\moves] so it can be resynced; dragging it back onto its transient
+// clears the record.
+~erroneusWaveformMoveMarker = { |entry, from, to|
+    var target, others, pair, origin;
+    target = to.round.asInteger.clip(1, entry[\frames] - 2);
+    others = entry[\onsets].reject({ |f| f == from });
+    if((target == from) or: { others.includes(target) }, { from }, {
+        entry[\moves] = entry[\moves] ? Array.new;
+        pair = entry[\moves].detect({ |m| m[1] == from });
+        origin = if(pair.notNil, { pair[0] }, {
+            if(entry[\detected].includes(from), { from }, { nil })
+        });
+        ~erroneusWaveformRemoveMarker.value(entry, from);
+        ~erroneusWaveformAddMarker.value(entry, target);
+        if(origin.notNil, {
+            entry[\moves] = entry[\moves].reject({ |m| m[0] == origin });
+            if(target != origin, { entry[\moves] = entry[\moves] ++ [[origin, target]]; });
+        });
+        target
+    })
+};
+
+// Nearest detected onset to a frame within maxFrames, or nil.
+~erroneusWaveformNearestDetected = { |entry, frame, maxFrames|
+    var best;
+    best = entry[\detected].minItem({ |f| (f - frame).abs });
+    if(best.notNil and: { (best - frame).abs <= maxFrames }, { best }, { nil })
+};
+
+// Return a dragged marker to a detected transient: its original one while the
+// detector still finds it, otherwise the nearest detected onset within
+// searchSeconds. Without a frame, resyncs every dragged marker. Returns the
+// number resynced. A dragged marker with no transient nearby is left alone.
+~erroneusWaveformResync = { |entry, frame, searchSeconds = 0.25|
+    var count, pairs, target, window;
+    count = 0;
+    window = searchSeconds * entry[\sampleRate];
+    pairs = (entry[\moves] ? Array.new).select({ |m| frame.isNil or: { m[1] == frame } });
+    pairs.do({ |m|
+        target = if(entry[\detected].includes(m[0]), { m[0] }, {
+            ~erroneusWaveformNearestDetected.value(entry, m[1], window)
+        });
+        if(target.notNil, {
+            entry[\moves] = entry[\moves].reject({ |p| p === m });
+            ~erroneusWaveformRemoveMarker.value(entry, m[1]);
+            // Another marker already on that transient makes this one redundant.
+            if(entry[\onsets].includes(target).not, {
+                ~erroneusWaveformAddMarker.value(entry, target);
+            });
+            count = count + 1;
+        });
+    });
+    count
+};
+
+// Nearest marker within maxFrames of a frame, or nil.
+~erroneusWaveformNearestMarker = { |entry, frame, maxFrames|
+    var best;
+    best = entry[\onsets].minItem({ |f| (f - frame).abs });
+    if(best.notNil and: { (best - frame).abs <= maxFrames }, { best }, { nil })
 };
 
 // Selection semantics. mode: \replace (plain click), \toggle (ctrl-click),
@@ -288,7 +398,8 @@
 // Reading uses SoundFile only, so no server buffer is touched.
 ~erroneusWaveformAnalyze = { |path, bins, done|
     var entry;
-    entry = (status: \analyzing, sensitivity: 0.5, selected: Array.new, onsets: Array.new, path: path.asString);
+    entry = (status: \analyzing, sensitivity: 0.5, selected: Array.new, onsets: Array.new,
+        detected: Array.new, added: Array.new, removed: Array.new, moves: Array.new, path: path.asString);
     Routine({
         var file, frames, channels, hop, chunk, novelty, pos, data, base;
         var prevLog, hopCount, mins, maxs, peak;

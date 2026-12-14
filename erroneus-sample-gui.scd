@@ -32,6 +32,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
     background: Color.new255(24, 26, 30),
     wave: Color.new255(110, 190, 230),
     onset: Color.new255(240, 170, 60),
+    moved: Color.new255(230, 90, 160),
     selected: Color.new255(240, 170, 60, 70),
     playhead: Color.new255(255, 255, 255),
     grainhead: Color.new255(120, 230, 150),
@@ -44,7 +45,11 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
         rate = entry[\sampleRate];
         spans = entry[\selected].collect({ |i| ~erroneusWaveformRegion.value(entry, i) });
         seconds = spans.sum({ |span| span[1] - span[0] }) / rate;
-        (entry[\onsets].size.asString ++ " onsets, "
+        (entry[\onsets].size.asString ++ " onsets"
+            ++ if((entry[\added].size + entry[\removed].size) > 0, {
+                " (+" ++ entry[\added].size ++ "/-" ++ entry[\removed].size ++ " manual)"
+            }, { "" })
+            ++ if(entry[\moves].size > 0, { ", " ++ entry[\moves].size ++ " moved" }, { "" }) ++ ", "
             ++ entry[\selected].size.asString ++ " of "
             ++ ~erroneusWaveformRegionCount.value(entry).asString
             ++ " regions selected (" ++ seconds.round(0.01).asString ++ " s)   view "
@@ -110,10 +115,20 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             if((x >= 0) and: { x <= w }, { Pen.line(Point(x, 0), Point(x, h)); });
         });
         Pen.stroke;
+        // Dragged detected markers: pink, with a tick back to the transient.
+        Pen.color = colors[\moved];
+        entry[\moves].do({ |m|
+            var x, x0;
+            x = (((m[1] - vs) / vf) * w).round + 0.5;
+            x0 = (((m[0] - vs) / vf) * w).round + 0.5;
+            if((x >= 0) and: { x <= w }, { Pen.line(Point(x, 0), Point(x, h)); });
+            if((x0 >= 0) and: { x0 <= w }, { Pen.line(Point(x0, h - 8), Point(x0, h)); });
+        });
+        Pen.stroke;
         // Live read positions: white = direct playback, green = grain read position.
         // Reports older than 0.3 s (engine stopped, sample replaced) are ignored.
         ph = ~erroneusPlayheadValues.notNil.if({ ~erroneusPlayheadValues[track] }, { nil });
-        if(ph.notNil and: { (SystemClock.seconds - ph[5]) < 0.3 }, {
+        if(ph.notNil and: { (SystemClock.seconds - ph[7]) < 0.3 }, {
             var mix = ph[3], held = ph[4] < 0.5;
             if(mix < 1, {
                 Pen.color = colors[\playhead].copy.alpha_(if(held, 0.35, 1));
@@ -148,9 +163,60 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
     if(entry.notNil and: { entry[\status] == \ready }, { entry }, { nil })
 };
 
+// Marker edit mode (per track): click empty space adds a marker and lets you
+// drag it, dragging a marker moves it, ctrl-click on a marker removes it.
+~erroneusWaveformEditing = Array.fill(4, false);
+~erroneusWaveformMarkerGrabPixels = 5;
+~erroneusWaveformMarkerDrag = nil;
+
+~erroneusWaveformMarkerChanged = { |track|
+    if(~erroneusApplySnap.notNil, { ~erroneusApplySnap.value(track); });
+    ~erroneusSeqFollow.value(track);
+    ~erroneusWaveformRefresh.value(track);
+};
+
+~erroneusWaveformEditDown = { |track, view, x, mods, entry|
+    var frame, near, ctrl, grab;
+    frame = ~erroneusWaveformFrameAt.value(entry, view, x).clip(1, entry[\frames] - 2);
+    grab = ~erroneusWaveformMarkerGrabPixels * entry[\viewFrames] / view.bounds.width;
+    near = ~erroneusWaveformNearestMarker.value(entry, frame, grab);
+    ctrl = ((mods & QKeyModifiers.control) != 0) or: { mods.isCtrl or: { mods.isCmd } };
+    case
+    { near.notNil and: { (mods & QKeyModifiers.shift) != 0 or: { mods.isShift } } } {
+        // Shift-click a dragged marker: resync it to its transient.
+        ~erroneusWaveformResync.value(entry, near);
+        ~erroneusWaveformMarkerChanged.value(track);
+    }
+    { near.notNil and: { ctrl } } {
+        ~erroneusWaveformRemoveMarker.value(entry, near);
+        ~erroneusWaveformMarkerChanged.value(track);
+    }
+    { near.notNil } { ~erroneusWaveformMarkerDrag = [track, near]; }
+    { ~erroneusWaveformMarkerDrag = [track, ~erroneusWaveformAddMarker.value(entry, frame)];
+        ~erroneusWaveformMarkerChanged.value(track); };
+};
+
+~erroneusWaveformEditMove = { |track, view, x|
+    var entry, drag, moved;
+    drag = ~erroneusWaveformMarkerDrag;
+    entry = ~erroneusWaveformReady.value(track);
+    if(drag.notNil and: { drag[0] == track } and: { entry.notNil }, {
+        moved = ~erroneusWaveformMoveMarker.value(
+            entry, drag[1], ~erroneusWaveformFrameAt.value(entry, view, x)
+        );
+        if(moved != drag[1], {
+            ~erroneusWaveformMarkerDrag = [track, moved];
+            ~erroneusWaveformMarkerChanged.value(track);
+        });
+    });
+};
+
 ~erroneusWaveformMouse = { |track, view, x, mods|
     var entry, frame, index, mode;
     entry = ~erroneusWaveformReady.value(track);
+    if(entry.notNil and: { ~erroneusWaveformEditing[track] }, {
+        ~erroneusWaveformEditDown.value(track, view, x, mods, entry);
+    }, {
     if(entry.notNil, {
         frame = ~erroneusWaveformFrameAt.value(entry, view, x).clip(0, entry[\frames] - 1);
         index = ~erroneusWaveformRegionAt.value(entry, frame);
@@ -163,6 +229,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
         ~erroneusWaveformSelect.value(entry, index, mode);
         ~erroneusSeqFollow.value(track);
         ~erroneusWaveformRefresh.value(track);
+    });
     });
 };
 
@@ -296,6 +363,23 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                     });
                 });
 
+                Button(window, Rect(299, y, 115, 28))
+                    .states_([["Edit markers"], ["Editing", Color.white, Color.new255(60, 120, 80)]])
+                    .toolTip_("On: click adds a marker, drag moves one, ctrl-click removes it")
+                    .action_({ |button|
+                        ~erroneusWaveformEditing[index] = button.value == 1;
+                        ~erroneusWaveformRefresh.value(index);
+                    });
+                Button(window, Rect(419, y, 115, 28))
+                    .states_([["Resync moved"]])
+                    .toolTip_("Return dragged markers to their detected transients (shift-click one marker to resync just it)")
+                    .action_({
+                        var entry = ~erroneusWaveformReady.value(index);
+                        if(entry.notNil, {
+                            ~erroneusWaveformResync.value(entry);
+                            ~erroneusWaveformMarkerChanged.value(index);
+                        });
+                    });
                 unloadButton = Button(window, Rect(202, y, 91, 28));
                 unloadButton.states_([["Unload"]]);
                 unloadButton.action_({
@@ -410,8 +494,12 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                     })
                     .mouseMoveAction_({ |view, x, y, mods|
                         ~erroneusWaveformDragMove.value(index, view, x);
+                        ~erroneusWaveformEditMove.value(index, view, x);
                     })
-                    .mouseUpAction_({ ~erroneusWaveformDrag = nil; })
+                    .mouseUpAction_({
+                        ~erroneusWaveformDrag = nil;
+                        ~erroneusWaveformMarkerDrag = nil;
+                    })
                     .mouseWheelAction_({ |view, x, y, mods, xDelta, yDelta|
                         ~erroneusWaveformWheel.value(index, view, x, mods, xDelta, yDelta);
                     });
@@ -447,7 +535,8 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 ++ "Stem: native pitch, full-file loop, shared downbeat/reset and transport pause.\n"
                 ++ "Launch loaded stems aligns every loaded track. "
                 ++ "Sample memory budget: " ++ ~erroneusSampleMemoryBudgetMiB.asString ++ " MiB.\n"
-                ++ "Waveform: click selects, ctrl-click toggles, shift-click extends. Wheel zooms, shift-wheel or right-drag pans."
+                ++ "Waveform: click selects, ctrl-click toggles, shift-click extends. Wheel zooms, shift-wheel or right-drag pans.\n"
+                ++ "Edit markers: click adds a marker (drag to place), drag a marker to move it, ctrl-click removes it, shift-click (or Resync moved) returns a dragged marker to its transient. Manual edits survive changing Onset sens."
             );
 
             if(~erroneusSubscribePlayheads.notNil, {
