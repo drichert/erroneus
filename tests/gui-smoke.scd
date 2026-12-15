@@ -205,9 +205,23 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusSampleLabels.size != 4, {
                 Error("Expected four sample-control rows").throw;
             });
-            if(~erroneusSamplePlaybackMenus[0].items != ["Free", "Sync (resample)", "Retrigger", "Stem (native)", "Sync All"], {
-                Error("Expected Free, Sync, Retrigger, Stem and Sync All playback choices").throw;
+            if(~erroneusSamplePlaybackMenus[0].items != ["Free", "Retrigger", "Sync Each", "Sync All", "Stem (native)"], {
+                Error("Expected Free, Retrigger, Sync Each, Sync All and Stem playback choices").throw;
             });
+            // Menu order differs from the engine's mode numbers: each entry must
+            // select its own mode, and a refresh must show the mode's entry.
+            ~erroneusPlaybackModes = Array.fill(4, { 0 });
+            ~erroneusPlaybackBeats = Array.fill(4, { 4 });
+            [[1, 2], [2, 1], [3, 4], [4, 3], [0, 0]].do({ |pair|
+                ~erroneusSamplePlaybackMenus[0].valueAction_(pair[0]);
+                if(~erroneusPlaybackModes[0] != pair[1], {
+                    Error("Playback menu entry " ++ pair[0] ++ " should select mode " ++ pair[1] ++ ", got " ++ ~erroneusPlaybackModes[0]).throw;
+                });
+            });
+            ~erroneusPlaybackModes[0] = 4;
+            ~erroneusSampleRefresh.value;
+            if(~erroneusSamplePlaybackMenus[0].item != "Sync All", { Error("Refresh should show Sync All for mode 4").throw; });
+            ~erroneusPlaybackModes[0] = 0;
             // Fade in / fade out are sliders whose labels show the mapped ms.
             if(~erroneusSampleFadeSliders[0].any(_.isNil), { Error("Expected fade in and fade out sliders").throw; });
             ~erroneusEdgeFades = Array.fill(4, { [2, 2] });
