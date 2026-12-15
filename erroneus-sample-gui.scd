@@ -303,6 +303,10 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
 
 // Fade slider scale: 0-50 ms, curved so short fades get most of the travel.
 ~erroneusFadeSpec = ControlSpec(0, 50, 4, 0.1);
+// Playback menu order differs from the engine's mode numbers (0 free,
+// 1 sync each, 2 retrigger, 3 stem, 4 sync all): entry i selects mode
+// ~erroneusPlaybackMenuModes[i].
+~erroneusPlaybackMenuModes = [0, 2, 1, 4, 3];
 ~erroneusFadeLabel = { |ms| if(ms <= 0, { "off" }, { ms.round(0.1).asString ++ " ms" }) };
 // Rate slider: -2 to 2, linear so 0 is centred, in steps of 0.01.
 ~erroneusRateSpec = ControlSpec(-2, 2, \lin, 0.01);
@@ -321,7 +325,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             }, { "Start the audio engine" });
             label.string_(status);
             if(~erroneusPlaybackModes.notNil and: { ~erroneusSamplePlaybackMenus.notNil }, {
-                ~erroneusSamplePlaybackMenus[index].value_(~erroneusPlaybackModes[index]);
+                ~erroneusSamplePlaybackMenus[index].value_(~erroneusPlaybackMenuModes.indexOf(~erroneusPlaybackModes[index]) ? 0);
                 ~erroneusSampleBeatMenus[index].value_(~erroneusLoopBeats.indexOf(~erroneusPlaybackBeats[index]));
             });
             if(~erroneusDirectRates.notNil and: { ~erroneusSampleRateSliders.notNil }, {
@@ -413,17 +417,17 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                     .font_(Font.default.copy.size_(11));
                 labels[index] = statusLabel;
                 playbackMenu = PopUpMenu(window, Rect(92, y + 34, 145, 25));
-                playbackMenu.items_(["Free", "Sync (resample)", "Retrigger", "Stem (native)", "Sync All"]);
-                playbackMenu.toolTip_("Sync All plays every selected region in each loop, back to back, resampled to fill it");
+                playbackMenu.items_(["Free", "Retrigger", "Sync Each", "Sync All", "Stem (native)"]);
+                playbackMenu.toolTip_("Sync Each resamples one selected region per loop to fill it; Sync All plays every selected region in each loop, back to back, resampled to fill it");
                 beatMenu = PopUpMenu(window, Rect(247, y + 34, 120, 25));
                 beatMenu.items_(~erroneusLoopBeats.collect({ |n| n.asString ++ " beats" }));
                 ~erroneusSamplePlaybackMenus[index] = playbackMenu;
                 ~erroneusSampleBeatMenus[index] = beatMenu;
                 playbackMenu.action_({
-                    ~erroneusSetSamplePlayback.value(index, playbackMenu.value, ~erroneusLoopBeats[beatMenu.value]);
+                    ~erroneusSetSamplePlayback.value(index, ~erroneusPlaybackMenuModes[playbackMenu.value], ~erroneusLoopBeats[beatMenu.value]);
                 });
                 beatMenu.action_({
-                    ~erroneusSetSamplePlayback.value(index, playbackMenu.value, ~erroneusLoopBeats[beatMenu.value]);
+                    ~erroneusSetSamplePlayback.value(index, ~erroneusPlaybackMenuModes[playbackMenu.value], ~erroneusLoopBeats[beatMenu.value]);
                 });
 
                 StaticText(window, Rect(385, y + 34, 80, 25)).string_("Onset sens.");
@@ -595,7 +599,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             note.string_(
                 "Load complete WAV/AIFF files (mono/stereo); no silent truncation.\n"
                 ++ "Stem: native pitch, full-file loop, shared downbeat/reset and transport pause.\n"
-                ++ "Regions drive Free (first-to-last), Sync/Retrigger (one per loop) and Sync All (all in each loop); none = whole file.\n"
+                ++ "Regions drive Free (first-to-last), Sync Each/Retrigger (one per loop) and Sync All (all in each loop); none = whole file.\n"
                 ++ "Launch loaded stems aligns every loaded track. "
                 ++ "Sample memory budget: " ++ ~erroneusSampleMemoryBudgetMiB.asString ++ " MiB.\n"
                 ++ "Waveform: click selects, ctrl-click toggles, shift-click extends. Wheel zooms, shift-wheel or right-drag pans.\n"
