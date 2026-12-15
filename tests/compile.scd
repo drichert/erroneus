@@ -16,7 +16,14 @@ try({
     ~erroneusMakeClockDef.value.asBytes;
     ~erroneusMakeMetronomeDef.value.asBytes;
     ~erroneusMakeMasterDef.value.asBytes;
-    if(~erroneusLoopBeats != [1, 2, 4, 8, 16, 32, 64], { Error("Invalid loop lengths").throw; });
+    if(~erroneusLoopBeats != [0.25, 0.5, 1, 2, 4, 8, 16, 32, 64], { Error("Invalid loop lengths").throw; });
+    // Region cycling and loop phase both assume each length divides the 64-beat cycle.
+    if(~erroneusLoopBeats.any({ |b| ((64 / b) - (64 / b).round).abs > 1e-9 }), {
+        Error("Loop lengths must divide the 64-beat cycle").throw;
+    });
+    if(~erroneusRegionPush.isNil or: { ~erroneusSetDirectRate.isNil } or: { ~erroneusSetEdgeFade.isNil }, {
+        Error("Playback region API was not installed").throw;
+    });
     if(~erroneusSetSamplePlayback.isNil or: { ~erroneusSetMetronome.isNil }, { Error("Missing playback API").throw; });
     ~erroneusLoopBeats.do({ |n| if((64 % n) != 0, { Error("Loop does not divide master cycle").throw; }); });
     if(~erroneusClockDivisions != [0, 1, 2, 4, 8, 16], {

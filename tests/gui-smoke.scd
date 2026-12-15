@@ -205,9 +205,26 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusSampleLabels.size != 4, {
                 Error("Expected four sample-control rows").throw;
             });
-            if(~erroneusSamplePlaybackMenus[0].items.size != 4, {
-                Error("Expected Free, Sync, Retrigger and Stem playback choices").throw;
+            if(~erroneusSamplePlaybackMenus[0].items != ["Free", "Sync (resample)", "Retrigger", "Stem (native)", "Sync All"], {
+                Error("Expected Free, Sync, Retrigger, Stem and Sync All playback choices").throw;
             });
+            // Fade in / fade out are sliders whose labels show the mapped ms.
+            if(~erroneusSampleFadeSliders[0].any(_.isNil), { Error("Expected fade in and fade out sliders").throw; });
+            ~erroneusEdgeFades = Array.fill(4, { [2, 2] });
+            ~erroneusSampleFadeSliders[0][1].valueAction_(1);
+            if(~erroneusSampleFadeLabels[0][1].string != "50.0 ms", {
+                Error("Fade out slider top should read 50 ms, got " ++ ~erroneusSampleFadeLabels[0][1].string).throw;
+            });
+            ~erroneusSampleFadeSliders[0][1].valueAction_(0);
+            if(~erroneusSampleFadeLabels[0][1].string != "off", { Error("Fade slider bottom should read off").throw; });
+            // Rate is a slider with forward / reverse shortcut buttons.
+            ~erroneusDirectRates = Array.fill(4, { 1 });
+            ~erroneusSampleRateSliders[0].valueAction_(~erroneusRateSpec.unmap(-1.5));
+            if(~erroneusDirectRates[0] != -1.5, { Error("Rate slider should set -1.5, got " ++ ~erroneusDirectRates[0]).throw; });
+            if(~erroneusSampleRateLabels[0].string != "-1.5x", { Error("Rate label should read -1.5x").throw; });
+            ~erroneusSampleRateSliders[0].valueAction_(~erroneusRateSpec.unmap(1));
+            if(~erroneusDirectRates[0] != 1, { Error("Rate slider should return to 1").throw; });
+            if(~erroneusEdgeFades[0] != [2, 0], { Error("Fade sliders must set fade in and out separately, got " ++ ~erroneusEdgeFades[0]).throw; });
             // Waveform view: inject a ready analysis (file analysis has its own
             // test) and drive the real mouse handler.
             ~erroneusWaveforms = Array.fill(4, { nil });
