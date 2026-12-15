@@ -301,6 +301,13 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
     });
 };
 
+// Fade slider scale: 0-50 ms, curved so short fades get most of the travel.
+~erroneusFadeSpec = ControlSpec(0, 50, 4, 0.1);
+~erroneusFadeLabel = { |ms| if(ms <= 0, { "off" }, { ms.round(0.1).asString ++ " ms" }) };
+// Rate slider: -2 to 2, linear so 0 is centred, in steps of 0.01.
+~erroneusRateSpec = ControlSpec(-2, 2, \lin, 0.01);
+~erroneusRateLabel = { |rate| rate.round(0.01).asStringPrec(3) ++ "x" };
+
 ~erroneusSampleRefresh = {
     if(~erroneusWaveformSync.notNil and: { ~erroneusWaveformViews.notNil }, {
         ~erroneusWaveformSync.value;
@@ -317,9 +324,14 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 ~erroneusSamplePlaybackMenus[index].value_(~erroneusPlaybackModes[index]);
                 ~erroneusSampleBeatMenus[index].value_(~erroneusLoopBeats.indexOf(~erroneusPlaybackBeats[index]));
             });
-            if(~erroneusDirectRates.notNil and: { ~erroneusSampleRateBoxes.notNil }, {
-                ~erroneusSampleRateBoxes[index].value_(~erroneusDirectRates[index]);
-                ~erroneusSampleFadeBoxes[index].value_(~erroneusEdgeFades[index]);
+            if(~erroneusDirectRates.notNil and: { ~erroneusSampleRateSliders.notNil }, {
+                ~erroneusSampleRateSliders[index].value_(~erroneusRateSpec.unmap(~erroneusDirectRates[index]));
+                ~erroneusSampleRateLabels[index].string_(~erroneusRateLabel.value(~erroneusDirectRates[index]));
+                2.do({ |k|
+                    var ms = ~erroneusEdgeFades[index][k];
+                    ~erroneusSampleFadeSliders[index][k].value_(~erroneusFadeSpec.unmap(ms));
+                    ~erroneusSampleFadeLabels[index][k].string_(~erroneusFadeLabel.value(ms));
+                });
             });
         });
     });
@@ -338,7 +350,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
         }, {
             window = Window(
                 "Erroneus | Samples",
-                Rect(20, 20, 960, 704)
+                Rect(20, 20, 960, 892)
             );
             ~erroneusSampleWindow = window;
             heading = StaticText(window, Rect(18, 12, 600, 27));
@@ -351,8 +363,10 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             labels = Array.newClear(4);
             ~erroneusSamplePlaybackMenus = Array.newClear(4);
             ~erroneusSampleBeatMenus = Array.newClear(4);
-            ~erroneusSampleRateBoxes = Array.newClear(4);
-            ~erroneusSampleFadeBoxes = Array.newClear(4);
+            ~erroneusSampleRateSliders = Array.newClear(4);
+            ~erroneusSampleRateLabels = Array.newClear(4);
+            ~erroneusSampleFadeSliders = Array.fill(4, { Array.newClear(2) });
+            ~erroneusSampleFadeLabels = Array.fill(4, { Array.newClear(2) });
             ~erroneusWaveformViews = Array.newClear(4);
             ~erroneusWaveformSliders = Array.newClear(4);
             ~erroneusWaveformScrolls = Array.newClear(4);
@@ -360,7 +374,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 var y, trackLabel, loadButton, sampleButton;
                 var unloadButton, statusLabel, playbackMenu, beatMenu;
 
-                y = 54 + (index * 140);
+                y = 54 + (index * 172);
                 trackLabel = StaticText(window, Rect(18, y, 70, 24));
                 trackLabel.string_("Track " ++ (index + 1));
 
@@ -395,23 +409,12 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                     ~erroneusUnloadSample.value(index);
                 });
 
-                // Direct playback shape: signed rate (negative = reverse) and
-                // region edge fade. Selected regions set what plays.
-                StaticText(window, Rect(540, y + 4, 34, 22)).string_("Rate");
-                ~erroneusSampleRateBoxes[index] = NumberBox(window, Rect(574, y + 2, 52, 24))
-                    .clipLo_(-4).clipHi_(4).step_(0.05).scroll_step_(0.05).decimals_(2).value_(1)
-                    .toolTip_("Direct playback rate; negative plays the region backwards")
-                    .action_({ |box| ~erroneusSetDirectRate.value(index, box.value); });
-                StaticText(window, Rect(632, y + 4, 54, 22)).string_("Fade ms");
-                ~erroneusSampleFadeBoxes[index] = NumberBox(window, Rect(686, y + 2, 44, 24))
-                    .clipLo_(0).clipHi_(50).step_(0.5).scroll_step_(0.5).decimals_(1).value_(2)
-                    .toolTip_("Fade at region edges (0 = hard cuts)")
-                    .action_({ |box| ~erroneusSetEdgeFade.value(index, box.value); });
-                statusLabel = StaticText(window, Rect(738, y, 206, 30))
+                statusLabel = StaticText(window, Rect(540, y, 404, 30))
                     .font_(Font.default.copy.size_(11));
                 labels[index] = statusLabel;
                 playbackMenu = PopUpMenu(window, Rect(92, y + 34, 145, 25));
-                playbackMenu.items_(["Free", "Sync (resample)", "Retrigger", "Stem (native)"]);
+                playbackMenu.items_(["Free", "Sync (resample)", "Retrigger", "Stem (native)", "Sync All"]);
+                playbackMenu.toolTip_("Sync All plays every selected region in each loop, back to back, resampled to fill it");
                 beatMenu = PopUpMenu(window, Rect(247, y + 34, 120, 25));
                 beatMenu.items_(~erroneusLoopBeats.collect({ |n| n.asString ++ " beats" }));
                 ~erroneusSamplePlaybackMenus[index] = playbackMenu;
@@ -504,7 +507,44 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                         });
                     });
 
-                ~erroneusWaveformViews[index] = UserView(window, Rect(18, y + 64, 924, 56))
+                // Direct playback shape: signed rate (negative = reverse), with
+                // shortcuts for forward and reverse at native speed, and the
+                // region edge fades. Selected regions set what plays.
+                StaticText(window, Rect(92, y + 64, 36, 24)).string_("Rate");
+                ~erroneusSampleRateLabels[index] = StaticText(window, Rect(374, y + 64, 48, 24))
+                    .string_(~erroneusRateLabel.value(1)).font_(Font.default.copy.size_(11));
+                ~erroneusSampleRateSliders[index] = Slider(window, Rect(130, y + 67, 240, 18))
+                    .value_(~erroneusRateSpec.unmap(1))
+                    .toolTip_("Direct playback rate, -2 to 2; negative plays the region backwards")
+                    .action_({ |slider|
+                        var rate = ~erroneusRateSpec.map(slider.value);
+                        ~erroneusSampleRateLabels[index].string_(~erroneusRateLabel.value(rate));
+                        ~erroneusSetDirectRate.value(index, rate);
+                    });
+                [["1", 1, "Forward at native speed"], ["-1", -1, "Reverse at native speed"]].do({ |spec, k|
+                    Button(window, Rect(424 + (k * 34), y + 64, 30, 24))
+                        .states_([[spec[0]]])
+                        .toolTip_(spec[2])
+                        .action_({
+                            ~erroneusSampleRateSliders[index].valueAction_(~erroneusRateSpec.unmap(spec[1]));
+                        });
+                });
+                // Fade in / fade out sliders, 0-50 ms (0 = hard cut).
+                [["Fade in", 516, "Fade in at the start of each region as heard (0 = hard cut)"],
+                 ["Fade out", 730, "Fade out at the end of each region as heard (0 = hard cut)"]].do({ |spec, k|
+                    StaticText(window, Rect(spec[1], y + 64, 56, 24)).string_(spec[0]);
+                    ~erroneusSampleFadeLabels[index][k] = StaticText(window, Rect(spec[1] + 160, y + 64, 54, 24))
+                        .string_(~erroneusFadeLabel.value(2)).font_(Font.default.copy.size_(11));
+                    ~erroneusSampleFadeSliders[index][k] = Slider(window, Rect(spec[1] + 56, y + 67, 100, 18))
+                        .value_(~erroneusFadeSpec.unmap(2))
+                        .toolTip_(spec[2])
+                        .action_({
+                            var ms = 2.collect({ |j| ~erroneusFadeSpec.map(~erroneusSampleFadeSliders[index][j].value) });
+                            ~erroneusSampleFadeLabels[index][k].string_(~erroneusFadeLabel.value(ms[k]));
+                            ~erroneusSetEdgeFade.value(index, ms[0], ms[1]);
+                        });
+                });
+                ~erroneusWaveformViews[index] = UserView(window, Rect(18, y + 94, 924, 56))
                     .drawFunc_({ |view| ~erroneusWaveformDraw.value(index, view); })
                     .mouseDownAction_({ |view, x, y, mods, button|
                         if((button == 1) or: { (mods & QKeyModifiers.alt) != 0 }, {
@@ -527,7 +567,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                     });
 
                 // Scrollbar: drag the bar to scroll, its ends to zoom.
-                ~erroneusWaveformScrolls[index] = RangeSlider(window, Rect(18, y + 122, 924, 12))
+                ~erroneusWaveformScrolls[index] = RangeSlider(window, Rect(18, y + 152, 924, 12))
                     .enabled_(false)
                     .action_({ |bar|
                         var entry = ~erroneusWaveformReady.value(index);
@@ -542,20 +582,20 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             4.do({ |index| makeRow.value(index); });
             ~erroneusSampleLabels = labels;
 
-            Button(window, Rect(18, 624, 120, 28))
+            Button(window, Rect(18, 746, 120, 28))
                 .states_([["Click off"], ["Click on"]])
                 .action_({ |button| ~erroneusSetMetronome.value(button.value * 0.07); });
-            Button(window, Rect(150, 624, 120, 28))
+            Button(window, Rect(150, 746, 120, 28))
                 .states_([["Reset clock"]])
                 .action_({ ~erroneusResetClock.value; });
-            Button(window, Rect(282, 624, 180, 28))
+            Button(window, Rect(282, 746, 180, 28))
                 .states_([["Launch loaded stems"]])
                 .action_({ ~erroneusLaunchStems.value; });
-            note = StaticText(window, Rect(480, 606, 460, 94));
+            note = StaticText(window, Rect(18, 782, 924, 104));
             note.string_(
                 "Load complete WAV/AIFF files (mono/stereo); no silent truncation.\n"
                 ++ "Stem: native pitch, full-file loop, shared downbeat/reset and transport pause.\n"
-                ++ "Selected regions drive Free (loops first-to-last), Sync and Retrigger (one region per loop, in order); none selected = whole file.\n"
+                ++ "Regions drive Free (first-to-last), Sync/Retrigger (one per loop) and Sync All (all in each loop); none = whole file.\n"
                 ++ "Launch loaded stems aligns every loaded track. "
                 ++ "Sample memory budget: " ++ ~erroneusSampleMemoryBudgetMiB.asString ++ " MiB.\n"
                 ++ "Waveform: click selects, ctrl-click toggles, shift-click extends. Wheel zooms, shift-wheel or right-drag pans.\n"
@@ -573,8 +613,10 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 ~erroneusSampleLabels = nil;
                 ~erroneusSamplePlaybackMenus = nil;
                 ~erroneusSampleBeatMenus = nil;
-                ~erroneusSampleRateBoxes = nil;
-                ~erroneusSampleFadeBoxes = nil;
+                ~erroneusSampleRateSliders = nil;
+                ~erroneusSampleRateLabels = nil;
+                ~erroneusSampleFadeSliders = nil;
+                ~erroneusSampleFadeLabels = nil;
                 ~erroneusWaveformViews = nil;
                 ~erroneusWaveformSliders = nil;
                 ~erroneusWaveformScrolls = nil;

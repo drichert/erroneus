@@ -183,6 +183,13 @@ mode and triggers one shared clock reset to start their read cursors in
 the same processing block. This is a common launch/reset for loaded
 stems, not beat quantization of arbitrary future track switching.
 
+`samplePlayback = 4` is Sync All: every playback region plays once per
+loop, back to back, resampled as one sequence to fill the loop. A second
+per-track table (`regionCumBuf`, 65 frames) holds each region's offset in
+the regions laid end to end; `IndexInBetween` maps the loop phase to a
+region and offset at audio rate. Edge fades are skipped where a region
+ends exactly where the next begins.
+
 **Waveform and onsets.** `erroneus-waveform.scd` analyzes each loaded file in `sclang` with `SoundFile` (chunked on AppClock; no server involvement) into a four-level min/max peak pyramid of the mono mix (32, 256, 2048 and 16384 frames per bin; drawing picks the coarsest level with at least one bin per pixel, and zooming past 32 frames per pixel reads the visible raw samples from disk and caches them) and a log-energy flux curve (dB rise per 512-frame hop). Onsets are local maxima of that curve above an adaptive threshold (local mean + k × deviation, k set by the sensitivity slider), at least 60 ms apart; positions are hop-resolution (~12 ms at 44.1 kHz) and fall on the hop containing the attack. This is an energy detector: it handles percussive material well and will miss soft or pitched, overlapping attacks. Regions are the spans between `0`, the onsets and the file length; the selection is a set of region indices, exposed as frame spans. Analysis is keyed by session, load generation and path, so replaced or unloaded samples discard their entry and late results are ignored.
 
 **Limitations:** in-RAM audio only (no disk streaming), no crossfaded

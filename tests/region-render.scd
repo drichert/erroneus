@@ -1,9 +1,9 @@
 // Renders the track synth offline (scsynth NRT, no audio device) with playback
-// regions (#19) and checks what Free, Sync and Retrigger play. 120 BPM: one
+// regions (#19) and checks what Free, Sync, Retrigger and Sync All (#41) play. 120 BPM: one
 // beat is 0.5 s. The track limiter delays output by 2 x 10 ms lookahead.
 (
 var rate = 48000, lat = 0.02, fail = { |m| Error(m).throw };
-var dir, wavPath, render, rms, zc, peak, snd, a, b, hard, soft;
+var dir, wavPath, render, rms, zc, peak, snd, a, b, hard, soft, joint, body, start, end;
 try({
     ~erroneusCompileOnly = true;
     thisProcess.interpreter.executeFile("erroneus-v0.scd");
@@ -33,12 +33,14 @@ try({
             [0.0, [\b_alloc, 2, 1024 * 8]],
             [0.0, [\b_alloc, 4, 128]],
             [0.0, [\b_setn, 4, 0, regions.size * 2] ++ regions.flatten],
+            [0.0, [\b_alloc, 5, 65]],
+            [0.0, [\b_setn, 5, 0, 65] ++ ~erroneusRegionCumulative.value(regions)],
             [0.0, [\g_new, 1]],
             [0.0, [\s_new, \erroneusClock, 1000, 0, 1, \phaseBus, 10, \bpm, 120]],
             [0.01, [\s_new, \erroneusTrack, 1001, 1, 1, \clockPhaseBus, 10,
                 \sampleBuf, 0, \sampleRightBuf, 0, \loaded, 1, \grainMix, 0, \ringMix, 0,
                 \drive, 0, \space, 0, \amp, 0.5, \seqTimeBuf, 1, \seqParamBuf, 2, \bpm, 120,
-                \regionBuf, 4, \regionCount, regions.size] ++ args],
+                \regionBuf, 4, \regionCumBuf, 5, \regionCount, regions.size] ++ args],
             [2.0, [\c_set, 0, 0]]
         ]);
         score.writeOSCFile(scorePath);
@@ -96,10 +98,46 @@ try({
     if((zc.value(snd, 0.55, 0.9) - 500).abs > 40, { fail.value("sync should stretch region B to 500 Hz, got " ++ zc.value(snd, 0.55, 0.9)) });
 
     // 6. Edge fade: a 20 ms fade is much quieter just after the cut than none.
-    hard = peak.value(render.value("hard", [b], [\samplePlayback, 2, \sampleBeats, 0.5, \fadeMs, 0]), 0.5015, 0.504);
-    soft = peak.value(render.value("soft", [b], [\samplePlayback, 2, \sampleBeats, 0.5, \fadeMs, 20]), 0.5015, 0.504);
+    hard = peak.value(render.value("hard", [b], [\samplePlayback, 2, \sampleBeats, 0.5, \fadeInMs, 0, \fadeOutMs, 0]), 0.5015, 0.504);
+    soft = peak.value(render.value("soft", [b], [\samplePlayback, 2, \sampleBeats, 0.5, \fadeInMs, 20, \fadeOutMs, 20]), 0.5015, 0.504);
     if(hard < 0.02, { fail.value("hard cut should sound immediately, peak " ++ hard) });
     if(soft > (hard * 0.4), { fail.value("20 ms fade should soften the cut: " ++ soft ++ " vs " ++ hard) });
+
+    // 6b. Fade in and fade out are independent: each only softens its own edge.
+    //     Region B fills the 0.25 s loop, so its end is at the 0.75 s boundary.
+    start = { |snd| peak.value(snd, 0.5015, 0.504) };
+    end = { |snd| peak.value(snd, 0.746, 0.7485) };
+    snd = render.value("inonly", [b], [\samplePlayback, 2, \sampleBeats, 0.5, \fadeInMs, 20, \fadeOutMs, 0]);
+    if(start.value(snd) > (hard * 0.4), { fail.value("fade in should soften the start: " ++ start.value(snd)) });
+    if(end.value(snd) < (hard * 0.8), { fail.value("fade in only must leave the end hard: " ++ end.value(snd)) });
+    snd = render.value("outonly", [b], [\samplePlayback, 2, \sampleBeats, 0.5, \fadeInMs, 0, \fadeOutMs, 20]);
+    if(start.value(snd) < (hard * 0.8), { fail.value("fade out only must leave the start hard: " ++ start.value(snd)) });
+    if(end.value(snd) > (hard * 0.4), { fail.value("fade out should soften the end: " ++ end.value(snd)) });
+    // Reversed, the fade in is still at the start of what is heard.
+    snd = render.value("inrev", [b], [\samplePlayback, 2, \sampleBeats, 0.5, \fadeInMs, 20, \fadeOutMs, 0, \directRate, -1]);
+    if(start.value(snd) > (hard * 0.4), { fail.value("reversed fade in should soften the heard start: " ++ start.value(snd)) });
+    if(end.value(snd) < (hard * 0.8), { fail.value("reversed fade in only must leave the heard end hard: " ++ end.value(snd)) });
+
+    // 7. Sync All plays every region in each loop, stretched together: A and B
+    //    (0.25 s each) in a 1 s loop play at half speed, A then B.
+    snd = render.value("syncall", [a, b], [\samplePlayback, 4, \sampleBeats, 2]);
+    if((zc.value(snd, 1.05, 1.45) - 220).abs > 25, { fail.value("sync all should play A at 220 Hz first, got " ++ zc.value(snd, 1.05, 1.45)) });
+    if((zc.value(snd, 1.55, 1.95) - 500).abs > 40, { fail.value("sync all should play B at 500 Hz second, got " ++ zc.value(snd, 1.55, 1.95)) });
+
+    // 8. Reversed, Sync All runs the sequence backwards: B first, then A.
+    snd = render.value("syncallrev", [a, b], [\samplePlayback, 4, \sampleBeats, 1, \directRate, -1]);
+    if((zc.value(snd, 0.55, 0.7) - 1000).abs > 60, { fail.value("reversed sync all should start in B, got " ++ zc.value(snd, 0.55, 0.7)) });
+    if((zc.value(snd, 0.8, 0.95) - 440).abs > 30, { fail.value("reversed sync all should end in A, got " ++ zc.value(snd, 0.8, 0.95)) });
+
+    // 9. Adjacent regions play through with no fade at their junction
+    //    (0.625 s: halfway through a native-speed 0.25 s loop).
+    snd = render.value("syncalljoin", [[0, rate div: 8], [rate div: 8, rate div: 4]],
+        [\samplePlayback, 4, \sampleBeats, 0.5, \fadeInMs, 20, \fadeOutMs, 20]);
+    body = peak.value(snd, 0.56, 0.59);
+    joint = peak.value(snd, 0.622, 0.6248);
+    if(joint < (body * 0.8), { fail.value("adjacent regions must not fade out before the junction: " ++ joint ++ " vs " ++ body) });
+    joint = peak.value(snd, 0.6252, 0.628);
+    if(joint < (body * 0.8), { fail.value("adjacent regions must not fade in after the junction: " ++ joint ++ " vs " ++ body) });
 
     "ERRONEUS_REGION_RENDER_OK".postln;
 }, { |e| e.errorString.postln; "ERROR: region render test failed".postln; });
