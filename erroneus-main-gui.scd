@@ -62,9 +62,9 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
     [\ringMix,   "Resonance",    0.0,     1.0,  \lin, 0.35],
     [\root,      "Resonator Hz", 40.0, 1000.0,  \exp, 110.0],
     [\ringTime,  "Ring decay",   0.02,    0.8,  \exp, 0.15],
-    [\drive,     "Drive",        0.0,     1.0,  \lin, 0.15],
+    [\drive,     "Drive",        0.0,     1.0,  \lin, 0.0],
     [\space,     "Reverb",       0.0,     1.0,  \lin, 0.35],
-    [\evolve,    "Random evolve", 0.0,    1.0,  \lin, 0.25]
+    [\evolve,    "Random evolve", 0.0,    1.0,  \lin, 0.0]
 ];
 
 ~erroneusMainMakeDefaults = { |trackIndex|
