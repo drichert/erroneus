@@ -81,9 +81,7 @@
             [0, 1, 2, 3].includes(slot)
         } and: { ~erroneusModSyncDivisions.includes(division) },
         {
-            ~erroneusTracks[track].set(
-                ("mod" ++ (slot + 1).asString ++ "SyncDivision").asSymbol, division
-            );
+            ~erroneusSetParam.value(track, ~erroneusModParamName.value(slot, \syncDivision), division);
         }, {
             "Choose track 0-3, mod slot 0-3, and sync division 0, 1, 2, 4, 8 or 16.".warn;
         }
@@ -120,6 +118,53 @@
             if(~erroneusGuiRefreshMute.notNil, { ~erroneusGuiRefreshMute.value; });
         }.defer;
     }, { "Choose a running track 0-3 and mute state 0 or 1.".warn; });
+};
+
+// ---- Track parameter store ----
+// The last value of every panel parameter sent to each track through
+// ~erroneusSetParam, whichever panel sent it, so a saved project holds what
+// the synths play. Direct ~erroneusTracks[i].set calls bypass the store.
+~erroneusParamKeys = [
+    \amp, \grainMix, \density, \grainDur, \pitch, \position, \scanHz,
+    \spray, \ringMix, \root, \ringTime, \drive, \space, \evolve
+];
+// Panel ranges; values restored from a project file are clamped to them.
+~erroneusParamRanges = (
+    amp: [0, 1], grainMix: [0, 1], density: [0, 40], grainDur: [0.018, 1.3],
+    pitch: [-4, 4], position: [0, 1], scanHz: [-0.2, 0.2], spray: [0, 0.25],
+    ringMix: [0, 1], root: [40, 1000], ringTime: [0.02, 0.8], drive: [0, 1],
+    space: [0, 1], evolve: [0, 1]
+);
+// Modulator fields; the synth control is mod<slot+1><Field>, e.g. \mod2Rate.
+~erroneusModParamFields = [\wave, \target, \rate, \depth, \syncDivision];
+~erroneusModParamName = { |slot, field|
+    ("mod" ++ (slot + 1).asString ++ field.asString.copy.put(0, field.asString[0].toUpper)).asSymbol
+};
+~erroneusDefaultParams = { |track|
+    var p = IdentityDictionary.new;
+    [0.25, 0.8, 15.0, 0.22, 1.0, 0.35, 0.0, 0.025, 0.35, 110.0, 0.15, 0.15, 0.35, 0.25]
+        .do({ |value, i| p[~erroneusParamKeys[i]] = value; });
+    p[\root] = [55.0, 80.0, 135.0, 220.0][track];
+    p[\density] = [12.0, 16.0, 10.0, 19.0][track];
+    p[\pitch] = [1.0, 0.5, 1.5, -0.75][track];
+    4.do({ |slot|
+        p[~erroneusModParamName.value(slot, \wave)] = [0, 2, 3, 4][slot];
+        p[~erroneusModParamName.value(slot, \target)] = 0;
+        p[~erroneusModParamName.value(slot, \rate)] = [0.12, 0.30, 0.60, 1.00][slot];
+        p[~erroneusModParamName.value(slot, \depth)] = 0.0;
+        p[~erroneusModParamName.value(slot, \syncDivision)] = 0;
+    });
+    p
+};
+~erroneusTrackParams = Array.fill(4, { |i| ~erroneusDefaultParams.value(i) });
+~erroneusRecordParam = { |track, key, value|
+    if(track.isInteger and: { track >= 0 and: { track < 4 } }, {
+        ~erroneusTrackParams[track][key] = value;
+    });
+};
+~erroneusSetParam = { |track, key, value|
+    ~erroneusRecordParam.value(track, key, value);
+    if(~erroneusTracks.notNil, { ~erroneusTracks[track].set(key, value); });
 };
 
 // Loop lengths divide the master 64-beat cycle exactly.
@@ -190,9 +235,12 @@
     }, { "Choose track 0-3 and fades of 0-50 ms.".warn; });
 };
 
+~erroneusMetronomeLevel = 0;
 ~erroneusSetMetronome = { |level = 0|
     if(~erroneusMetronome.notNil and: { level.isNumber and: { level >= 0 and: { level <= 0.15 } } }, {
         ~erroneusMetronome.set(\amp, level);
+        ~erroneusMetronomeLevel = level;
+        ~erroneusSampleNotify.value;
     }, { "Start engine and choose metronome level 0-0.15.".warn; });
 };
 ~erroneusMakeMetronomeDef = {
@@ -705,16 +753,90 @@
 ~erroneusSampleMaxFrames = 16777216; // BufRd's 24-bit frame-addressing limit
 ~erroneusSampleReservedBytes = ~erroneusSampleReservedBytes ? 0;
 
+// Seconds to wait for the server to finish reading one channel of a sample.
+~erroneusSampleReadTimeout = ~erroneusSampleReadTimeout ? 60;
+
+// Server replies travel over UDP. While sclang is busy (normalize scans,
+// waveform analysis) meter and playhead replies fill its receive queue, and
+// the kernel drops what does not fit, including a one-off /synced or /b_info.
+// A wait that hangs on one reply would then never end, so these helpers ask
+// again until they are answered.
+
+// Like Server.sync, but resends /sync every second until it is answered.
+// After maxWait seconds it gives up and returns false: the earlier commands
+// have run by then. Call it inside a Routine.
+~erroneusSync = { |server, maxWait = 10|
+    var id, answered = false, responder, start, sent;
+    server = server ? Server.default;
+    id = UniqueID.next;
+    responder = OSCFunc({ answered = true; }, '/synced', server.addr, argTemplate: [id]);
+    start = Main.elapsedTime;
+    while({ answered.not and: { (Main.elapsedTime - start) < maxWait } }, {
+        server.sendMsg(\sync, id);
+        sent = Main.elapsedTime;
+        while({ answered.not and: { (Main.elapsedTime - sent) < 1 } }, { 0.02.wait; });
+    });
+    responder.free;
+    answered
+};
+
+// Read one channel of a file into a new Buffer. done receives the buffer once
+// the server holds the whole read, or nil if the read is not in after
+// ~erroneusSampleReadTimeout seconds or the engine restarted (the buffer is
+// then freed). The buffer is queried again every second, so a lost completion
+// reply only delays done.
+~erroneusSampleReadChannel = { |path, frames, channel, session, done|
+    var buffer, finished = false, check, start;
+    // A query answered before the read is installed reports 0 frames.
+    check = { |buf|
+        if(finished.not and: { buf.numFrames == frames }, {
+            finished = true;
+            done.value(buf);
+        });
+    };
+    buffer = Buffer.readChannel(s, path, numFrames: frames, channels: [channel], action: check);
+    start = Main.elapsedTime;
+    Routine({
+        1.wait;
+        while({ finished.not }, {
+            if((session != ~erroneusSampleSession)
+                or: { (Main.elapsedTime - start) > ~erroneusSampleReadTimeout }, {
+                finished = true;
+                if(session == ~erroneusSampleSession, {
+                    ("Sample read did not finish in " ++ ~erroneusSampleReadTimeout
+                        ++ " s: " ++ path).warn;
+                });
+                if(buffer.bufnum.notNil, { buffer.free; });
+                done.value(nil);
+            }, {
+                buffer.doOnInfo = check;
+                s.sendMsg(\b_query, buffer.bufnum);
+                1.wait;
+            });
+        });
+    }).play(SystemClock);
+};
+
+// Deferred releases still waiting for the server; a project load waits for
+// them so retired buffers leave the memory budget first. With no left buffer
+// only the reserved bytes are released.
+~erroneusSampleFreesPending = 0;
 ~erroneusSampleFreeLater = { |left, right, bytes = 0, session|
-    if(left.notNil, {
+    if(left.isNil, {
+        if(session == ~erroneusSampleSession, {
+            ~erroneusSampleReservedBytes = (~erroneusSampleReservedBytes - bytes).max(0);
+        });
+    }, {
+        ~erroneusSampleFreesPending = ~erroneusSampleFreesPending + 1;
         Routine({
-            left.server.sync;
+            ~erroneusSync.value(left.server);
             left.free;
             if(right.notNil, { right.free; });
             if(session == ~erroneusSampleSession, {
                 ~erroneusSampleReservedBytes =
                     (~erroneusSampleReservedBytes - bytes).max(0);
             });
+            ~erroneusSampleFreesPending = (~erroneusSampleFreesPending - 1).max(0);
         }).play(SystemClock);
     });
 };
@@ -738,6 +860,7 @@
         ~erroneusSampleRightBuffers[track] = nil;
         ~erroneusSampleBytes[track] = 0;
         ~erroneusSamplePaths[track] = nil;
+        ~erroneusSampleNormalized[track] = true;
         ~erroneusSampleStatus[track] = "No sample loaded";
         // Restore valid buffer IDs before any asynchronous release.
         ~erroneusTracks[track].set(
@@ -755,9 +878,10 @@
 // Both channels must finish reading before a new stereo source becomes
 // visible to the Synth. A stale request releases both newly read buffers.
 ~erroneusSampleCommit = {
-    |track, path, generation, session, left, right, bytes, peaks|
+    |track, path, generation, session, left, right, bytes, peaks, action|
     var old, oldRight, oldBytes, joint;
     if(~erroneusSampleLoadCurrent.value(track, generation, session), {
+        ~erroneusSampleNormalized[track] = peaks.notNil;
         // Normalize the loaded audio. One joint gain keeps stereo balance:
         // each channel is scaled so the louder one peaks at 1.0. The server
         // runs b_gen in order, so it lands before the synth switches buffers.
@@ -789,23 +913,29 @@
         );
         ~erroneusSampleNotify.value;
         ~erroneusSampleFreeLater.value(old, oldRight, oldBytes, session);
+        action.value(true);
     }, {
         ~erroneusSampleFreeLater.value(left, right, bytes, session);
+        action.value(false);
     });
 };
 
 // Load the *whole* file or reject it explicitly. Never silently truncate.
 // Reserve memory before requesting asynchronous reads, including overlap
 // with other pending/retiring buffers. Mono uses one buffer, stereo uses two.
-~erroneusLoadSample = { |track, path, normalize = true|
-    var soundFile, frames, channels, bytes, maxBytes, generation, session, filePath, peaks;
+// The optional action is called once with true when this file is installed,
+// or false when it is rejected or superseded by a later load.
+~erroneusLoadSample = { |track, path, normalize = true, action|
+    var soundFile, frames, channels, bytes, maxBytes, generation, session, filePath, peaks, failed;
     if(~erroneusSampleValidTrack.value(track).not, {
         "Start Erroneus before loading samples; track must be 0-3.".warn;
+        action.value(false);
     }, {
         filePath = path.asString;
         soundFile = SoundFile.new;
         if(soundFile.openRead(filePath).not, {
             ("Cannot open audio file: " ++ filePath).warn;
+            action.value(false);
         }, {
             frames = soundFile.numFrames;
             channels = soundFile.numChannels.min(2);
@@ -827,17 +957,20 @@
             maxBytes = (~erroneusSampleMemoryBudgetMiB * 1024 * 1024).floor;
             if((frames < 2) or: { channels < 1 }, {
                 ("Sample is empty or invalid: " ++ filePath).warn;
+                action.value(false);
             }, {
                 if(frames > ~erroneusSampleMaxFrames, {
                     ("Sample exceeds BufRd's "
                         ++ ~erroneusSampleMaxFrames.asString
                         ++ "-frame addressing limit; file was not truncated: "
                         ++ filePath).warn;
+                    action.value(false);
                 }, {
                     if((~erroneusSampleReservedBytes + bytes) > maxBytes, {
                         ("Sample exceeds the " ++ ~erroneusSampleMemoryBudgetMiB
                             ++ " MiB session budget (including pending loads): "
                             ++ filePath).warn;
+                        action.value(false);
                     }, {
                         ~erroneusSampleReservedBytes =
                             ~erroneusSampleReservedBytes + bytes;
@@ -847,36 +980,45 @@
                         ~erroneusSampleStatus[track] = "Loading: "
                             ++ PathName.new(filePath).fileName;
                         ~erroneusSampleNotify.value;
-                        Buffer.readChannel(
-                            s, filePath, numFrames: frames, channels: [0],
-                            action: { |left|
-                                if(channels == 2, {
-                                    if(~erroneusSampleLoadCurrent.value(
-                                        track, generation, session
-                                    ), {
-                                        Buffer.readChannel(
-                                            s, filePath, numFrames: frames,
-                                            channels: [1],
-                                            action: { |right|
-                                                ~erroneusSampleCommit.value(
-                                                    track, filePath, generation,
-                                                    session, left, right, bytes, peaks
-                                                );
-                                            }
-                                        );
-                                    }, {
-                                        ~erroneusSampleFreeLater.value(
-                                            left, nil, bytes, session
-                                        );
+                        // A read that never finished leaves the current sample
+                        // playing; put its status back.
+                        failed = { |left|
+                            ~erroneusSampleFreeLater.value(left, nil, bytes, session);
+                            if(~erroneusSampleLoadCurrent.value(track, generation, session), {
+                                ~erroneusSampleStatus[track] = if(~erroneusSamplePaths[track].isNil, {
+                                    "No sample loaded"
+                                }, {
+                                    "Sample: " ++ PathName.new(~erroneusSamplePaths[track]).fileName
+                                });
+                                ~erroneusSampleNotify.value;
+                            });
+                            action.value(false);
+                        };
+                        ~erroneusSampleReadChannel.value(filePath, frames, 0, session, { |left|
+                            case
+                            { left.isNil } { failed.value(nil); }
+                            { channels == 2 } {
+                                if(~erroneusSampleLoadCurrent.value(track, generation, session), {
+                                    ~erroneusSampleReadChannel.value(filePath, frames, 1, session, { |right|
+                                        if(right.isNil, { failed.value(left); }, {
+                                            ~erroneusSampleCommit.value(
+                                                track, filePath, generation,
+                                                session, left, right, bytes, peaks, action
+                                            );
+                                        });
                                     });
                                 }, {
-                                    ~erroneusSampleCommit.value(
-                                        track, filePath, generation,
-                                        session, left, nil, bytes, peaks
-                                    );
+                                    ~erroneusSampleFreeLater.value(left, nil, bytes, session);
+                                    action.value(false);
                                 });
                             }
-                        );
+                            {
+                                ~erroneusSampleCommit.value(
+                                    track, filePath, generation,
+                                    session, left, nil, bytes, peaks, action
+                                );
+                            };
+                        });
                     });
                 });
             });
@@ -941,6 +1083,8 @@
 };
 
 ~erroneusStop = {
+    // Keep unsaved changes before the state goes away (erroneus-project.scd).
+    if(~erroneusAutosaveNow.notNil, { ~erroneusAutosaveNow.value; });
     ~erroneusPlayheadValues = Array.fill(4, { nil });
     // Redraw so waveform and sequencer views drop their last playhead.
     if(~erroneusSampleNotify.notNil, { ~erroneusSampleNotify.value; });
@@ -993,6 +1137,7 @@
     ~erroneusSampleRightBuffers = nil;
     ~erroneusSampleBytes = nil;
     ~erroneusSamplePaths = nil;
+    ~erroneusSampleNormalized = nil;
     ~erroneusPlaybackModes = nil;
     ~erroneusTrackDivisions = nil;
     ~erroneusPlaybackBeats = nil;
@@ -1042,6 +1187,9 @@
             ~erroneusRegionCumBuffers = Array.fill(4, { Buffer.alloc(s, ~erroneusRegionMax + 1, 1) });
             s.sync;
 
+            // A new session starts every track from its defaults.
+            ~erroneusTrackParams = Array.fill(4, { |i| ~erroneusDefaultParams.value(i) });
+            ~erroneusMetronomeLevel = 0;
             ~erroneusClockPhaseBus = Bus.audio(s, 5);
             ~erroneusMixBus = Bus.audio(s, 2);
             ~erroneusGroup = Group.head(s);
@@ -1058,15 +1206,12 @@
                     \sampleBuf, ~erroneusIdleBuffers[i].bufnum,
                     \sampleRightBuf, ~erroneusIdleBuffers[i].bufnum,
                     \voice, i,
-                    \root, [55, 80, 135, 220][i],
-                    \density, [12, 16, 10, 19][i],
-                    \pitch, [1, 0.5, 1.5, -0.75][i],
                     \bpm, ~erroneusBPM,
                     \seqTimeBuf, ~erroneusSeqIdleBuffers[i][0].bufnum,
                     \seqParamBuf, ~erroneusSeqIdleBuffers[i][1].bufnum,
                     \regionBuf, ~erroneusRegionBuffers[i].bufnum,
                     \regionCumBuf, ~erroneusRegionCumBuffers[i].bufnum
-                ])
+                ] ++ ~erroneusTrackParams[i].asKeyValuePairs)
             });
 
             ~erroneusMetronome = Synth.tail(~erroneusGroup, \erroneusMetronome, [
@@ -1082,6 +1227,7 @@
             ~erroneusSampleBytes = Array.fill(4, { 0 });
             ~erroneusSampleReservedBytes = 0;
             ~erroneusSamplePaths = Array.fill(4, { nil });
+            ~erroneusSampleNormalized = Array.fill(4, { true });
             ~erroneusPlaybackModes = Array.fill(4, { 0 });
             ~erroneusTrackDivisions = Array.fill(4, { 0 });
             ~erroneusTrackMutes = Array.fill(4, 0);
@@ -1094,6 +1240,7 @@
             ~erroneusRefreshMetering.value;
             ~erroneusResetPanelState.value;
             ~erroneusSampleNotify.value;
+            if(~erroneusAutosaveReset.notNil, { ~erroneusAutosaveReset.value; });
 
             "Erroneus v0.6 running: four tracks on one musical clock.".postln;
             "Tempo: ~erroneusSetTempo.value(120);".postln;

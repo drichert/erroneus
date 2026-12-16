@@ -317,6 +317,9 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
         ~erroneusWaveformSync.value;
         4.do({ |t| ~erroneusWaveformRefresh.value(t); });
     });
+    if(~erroneusSampleClickButton.notNil, {
+        ~erroneusSampleClickButton.value_(((~erroneusMetronomeLevel ? 0) > 0).binaryValue);
+    });
     if(~erroneusSampleLabels.notNil, {
         ~erroneusSampleLabels.do({ |label, index|
             var status;
@@ -324,6 +327,9 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 ~erroneusSampleStatus[index]
             }, { "Start the audio engine" });
             label.string_(status);
+            if(~erroneusSampleSnapButtons.notNil and: { ~erroneusSnapOnsets.notNil }, {
+                ~erroneusSampleSnapButtons[index].value_(~erroneusSnapOnsets[index].binaryValue);
+            });
             if(~erroneusPlaybackModes.notNil and: { ~erroneusSamplePlaybackMenus.notNil }, {
                 ~erroneusSamplePlaybackMenus[index].value_(~erroneusPlaybackMenuModes.indexOf(~erroneusPlaybackModes[index]) ? 0);
                 ~erroneusSampleBeatMenus[index].value_(~erroneusLoopBeats.indexOf(~erroneusPlaybackBeats[index]));
@@ -367,6 +373,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             labels = Array.newClear(4);
             ~erroneusSamplePlaybackMenus = Array.newClear(4);
             ~erroneusSampleBeatMenus = Array.newClear(4);
+            ~erroneusSampleSnapButtons = Array.newClear(4);
             ~erroneusSampleRateSliders = Array.newClear(4);
             ~erroneusSampleRateLabels = Array.newClear(4);
             ~erroneusSampleFadeSliders = Array.fill(4, { Array.newClear(2) });
@@ -444,7 +451,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                             ~erroneusWaveformRefresh.value(index);
                         });
                     });
-                Button(window, Rect(536, y + 34, 64, 25))
+                ~erroneusSampleSnapButtons[index] = Button(window, Rect(536, y + 34, 64, 25))
                     .states_([["Snap off"], ["Snap on"]])
                     .value_(if(~erroneusSnapOnsets.notNil, { ~erroneusSnapOnsets[index].binaryValue }, 0))
                     .toolTip_("Snap Position and playback start to the nearest onset")
@@ -586,8 +593,9 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             4.do({ |index| makeRow.value(index); });
             ~erroneusSampleLabels = labels;
 
-            Button(window, Rect(18, 746, 120, 28))
+            ~erroneusSampleClickButton = Button(window, Rect(18, 746, 120, 28))
                 .states_([["Click off"], ["Click on"]])
+                .value_(((~erroneusMetronomeLevel ? 0) > 0).binaryValue)
                 .action_({ |button| ~erroneusSetMetronome.value(button.value * 0.07); });
             Button(window, Rect(150, 746, 120, 28))
                 .states_([["Reset clock"]])
@@ -615,8 +623,10 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 if(~erroneusUnsubscribePlayheads.notNil, { ~erroneusUnsubscribePlayheads.value(\sampleWaveforms); });
                 ~erroneusSampleWindow = nil;
                 ~erroneusSampleLabels = nil;
+                ~erroneusSampleClickButton = nil;
                 ~erroneusSamplePlaybackMenus = nil;
                 ~erroneusSampleBeatMenus = nil;
+                ~erroneusSampleSnapButtons = nil;
                 ~erroneusSampleRateSliders = nil;
                 ~erroneusSampleRateLabels = nil;
                 ~erroneusSampleFadeSliders = nil;

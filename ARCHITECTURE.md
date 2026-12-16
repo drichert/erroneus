@@ -89,7 +89,7 @@ This roadmap supersedes the original linear hardware-controller milestones. Erro
 - [ ] Keep shared sample buffers, region/onset data, server-owned clock, downstream effects and modulation accessible to engines. Preserve existing parallel blend behavior initially; consider serial processing later.
 - [ ] Use replaceable DSP units and deterministic execution order; prefer separate SynthDefs/private buses where appropriate. Unselected engines should not consume their full DSP cost. Measure CPU and switching overhead; define safe transitions and crossfades, resource ownership and cleanup.
 - [ ] Establish stable engine IDs, engine-specific parameter metadata, normalized mappings, modulation targets, state notifications and a common command dispatcher (#14). Retain each engine's settings across switches; GUI, OSC and future hardware must use the same authoritative state.
-- [ ] Introduce minimal versioned project save/load for sample references, engine selections/settings, sequences, modulation and transport configuration. Do not persist runtime buffer, synth or bus IDs. Handle missing samples safely.
+- [x] Introduce minimal versioned project save/load for sample references, engine selections/settings, sequences, modulation and transport configuration. Do not persist runtime buffer, synth or bus IDs. Handle missing samples safely. Version 1 is described under *Project files*; engine selections join it when engine slots exist (bump the version).
 - Exit: existing musical behaviors survive the refactor; four tracks can independently select engines; state and GUI agree; tests cover lifecycle, timing, switching and offline output. Compare CPU with P0.
 
 ### P2 — Independent sample timing and transformation
@@ -193,7 +193,7 @@ ends exactly where the next begins.
 **Waveform and onsets.** `erroneus-waveform.scd` analyzes each loaded file in `sclang` with `SoundFile` (chunked on AppClock; no server involvement) into a four-level min/max peak pyramid of the mono mix (32, 256, 2048 and 16384 frames per bin; drawing picks the coarsest level with at least one bin per pixel, and zooming past 32 frames per pixel reads the visible raw samples from disk and caches them) and a log-energy flux curve (dB rise per 512-frame hop). Onsets are local maxima of that curve above an adaptive threshold (local mean + k × deviation, k set by the sensitivity slider), at least 60 ms apart; positions are hop-resolution (~12 ms at 44.1 kHz) and fall on the hop containing the attack. This is an energy detector: it handles percussive material well and will miss soft or pitched, overlapping attacks. Regions are the spans between `0`, the onsets and the file length; the selection is a set of region indices, exposed as frame spans. Analysis is keyed by session, load generation and path, so replaced or unloaded samples discard their entry and late results are ignored.
 
 **Limitations:** in-RAM audio only (no disk streaming), no crossfaded
-source changes, no persistent file references, no
+source changes, no
 pitch-preserving time stretching. The 2^24-frame guard prevents unsafe
 long-file reads but rejects files longer than about 5m50s at 48 kHz.
 For aligned stem remixing the source files should be aligned and the
@@ -247,3 +247,34 @@ The CI check compiles the actual SynthDef with `.asBytes`, which catches languag
 Playback lives in the track SynthDef and is off by default (`seqOn = 0` leaves all existing paths untouched). Two fixed-size buffers carry the sequence: ascending hit times in beats (row 0 is a silent sentinel at -1), and 8 floats per hit (start/end fraction, tail beats, amp, pitch ratio, slot length, region flag). The synth advances its own sequence position from the increments of the shared 64-beat phase, so any sequence length loops cleanly and follows pause, tempo and reset. A hit latches its row, then plays the region at its own rate for min(region, slot), or region + tail when a tail is set; the granular layer scans from the same region start. A later hit retriggers the voice (monophonic per track). Requires a loaded sample (sample mode). `tests/sequence-render.scd` renders the synth offline with scsynth and checks timing, rests, loop, tail and roll decay.
 
 Limits for now: at most 1023 hits per sequence (extra roll hits are dropped); retriggering a still-sounding hit has no crossfade.
+
+## Project files (v1)
+
+`erroneus-project.scd` saves and loads the whole instrument state as one JSON document (extension `.erroneus`). It stores musical settings only. Synth, bus and buffer IDs are never written. `~erroneusSaveProject` captures live state, `~erroneusProjectNormalize` turns it into a canonical, validated structure, and a small writer emits it with sorted keys, so saving the same state twice gives the same file. Loading goes through the same normalizer: unknown keys are ignored, missing values take their defaults and out-of-range values are clamped to the panel ranges. A file whose `format` is not `"erroneus-project"`, or whose `version` is newer than the reader, is rejected without changing anything.
+
+```text
+format          "erroneus-project"
+version         1
+transport       bpm (30-300), running (bool), metronome (0-0.15)
+tracks[4]
+  sample        null | { path (relative to the project file, "/" separators),
+                         absolutePath, normalize (bool) }
+  params        amp grainMix density grainDur pitch position scanHz spray
+                ringMix root ringTime drive space evolve
+  mods[4]       wave (0-4) target (0-12) rate (Hz) depth (0-1) syncDivision
+  mute, grainDivision
+  playback      mode (free | syncEach | retrigger | stem | syncAll), beats,
+                rate (-2..2), fadeInMs, fadeOutMs, snapToOnsets
+  onsets        sensitivity, added[], removed[] (frames),
+                moved[] ([detectedFrame, currentFrame]), selected[] (spans)
+  sequence      stepDiv, autoLength, length, playing, suppressed[] (spans),
+                steps[] { kind (region | rest), span, tail, roll }
+```
+
+Positions are integer source frames, and regions are identified by `[startFrame, endFrame]` spans, not by index. Onset detection is deterministic, so the same file at the same sensitivity gives the same detected onsets. Manual edits are stored as differences from detection. A saved selection whose span no longer exists, for example because the file changed on disk, is dropped with a warning. Sequence step IDs and undo history are runtime state and are not saved.
+
+Parameter values come from an engine-side store, `~erroneusTrackParams`, written by `~erroneusSetParam` whichever panel sends the value. The panels still keep their own display caches, and a project load updates those caches. A load proceeds in stages: transport and track settings apply first; then the samples are loaded, keeping any already loaded from the same file with the same normalization; once each file's analysis is ready, its markers, selection (which drives direct playback), snap and sequence are restored. A new load, or an engine restart, cancels one in progress. `tests/project.scd` covers JSON writing, validation, path resolution and a save, change, load round trip without a server.
+
+Autosave writes the same format, one file per engine session (and per Save or Open), to `~erroneusAutosaveDir`. It writes only when the encoded project differs from the state at the session start or at the last Save or Open, and skips ticks while a project load, a sample load or an onset analysis is running. Sample paths in an autosave are relative to the autosave folder, so they resolve through the absolute path. Recovering loads the file and leaves the project untitled, so a Save never targets the autosave folder by accident.
+
+Not yet: collecting samples into the project folder, a configurable sample library search path, and saving undo history or waveform view state. Scenes (P3) will need their own section in this format.

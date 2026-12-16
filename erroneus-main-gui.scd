@@ -31,6 +31,16 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
 ~erroneusMainLoadModule.value(~erroneusOpenSampleGUI, "erroneus-sample-gui.scd", \erroneusSampleGuiCompileOnly);
 ~erroneusMainLoadModule.value(~erroneusOpenModGUI, "erroneus-mod-gui.scd", \erroneusModGuiCompileOnly);
 ~erroneusMainLoadModule.value(~erroneusOpenSeqGUI, "erroneus-sequence-gui.scd", \erroneusSeqGuiCompileOnly);
+~erroneusMainLoadModule.value(~erroneusSaveProject, "erroneus-project.scd", \erroneusProjectCompileOnly);
+
+~erroneusMainTitle = {
+    "Erroneus | Main" ++ if(~erroneusProjectPath.notNil, {
+        " | " ++ PathName(~erroneusProjectPath).fileNameWithoutExtension
+    }, { "" })
+};
+~erroneusMainRefreshTitle = {
+    if(~erroneusMainWindow.notNil, { ~erroneusMainWindow.name = ~erroneusMainTitle.value; });
+};
 
 // Open a dialog by name; say so when it is unavailable instead of doing nothing.
 ~erroneusMainOpenDialog = { |openFunc, name|
@@ -93,9 +103,11 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
     if(~erroneusTracks.notNil and: { ~erroneusTracks.size > trackIndex }, {
         ~erroneusMainValues[trackIndex][key] = value;
         if(key == \position, {
+            // The store keeps the raw position; the synth gets the snapped one.
+            ~erroneusRecordParam.value(trackIndex, key, value);
             ~erroneusApplySnap.value(trackIndex);
         }, {
-            ~erroneusTracks[trackIndex].set(key, value);
+            ~erroneusSetParam.value(trackIndex, key, value);
         });
     });
 };
@@ -182,7 +194,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             masterX = left + (4 * (colW + colGap));
 
             window = Window(
-                "Erroneus | Main",
+                ~erroneusMainTitle.value,
                 Rect(60, 45, masterX + 102, rowsTop + (rowH * 13) + 62)
             );
             ~erroneusMainWindow = window;
@@ -219,12 +231,37 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 .states_([["Reset clock"]])
                 .action_({ ~erroneusResetClock.value; });
 
+            // Whole-project files (erroneus-project.scd).
+            Button(window, Rect(left + 900, 12, 86, 28))
+                .states_([["Open..."]])
+                .toolTip_("Open a saved project: samples, settings, markers and sequences")
+                .action_({
+                    if(~erroneusLoadProject.isNil, {
+                        "Project files need erroneus-project.scd: evaluate it once, or re-evaluate erroneus-main-gui.scd from a saved document.".warn;
+                    }, {
+                        Dialog.openPanel({ |path| ~erroneusLoadProject.value(path); });
+                    });
+                });
+            Button(window, Rect(left + 990, 12, 86, 28))
+                .states_([["Save..."]])
+                .toolTip_("Save the whole project to a file")
+                .action_({
+                    if(~erroneusSaveProject.isNil, {
+                        "Project files need erroneus-project.scd: evaluate it once, or re-evaluate erroneus-main-gui.scd from a saved document.".warn;
+                    }, {
+                        Dialog.savePanel({ |path|
+                            ~erroneusSaveProject.value(path);
+                            ~erroneusMainRefreshTitle.value;
+                        });
+                    });
+                });
+
             Button(window, Rect(window.bounds.width - left - 130, 12, 130, 28))
                 .states_([["SILENCE ALL", Color.white, Color.new255(170, 40, 40)]])
                 .action_({
                     4.do({ |i|
                         ~erroneusMainValues[i][\amp] = 0;
-                        ~erroneusTracks[i].set(\amp, 0);
+                        ~erroneusSetParam.value(i, \amp, 0);
                     });
                     ~erroneusMainRefresh.value;
                 });
@@ -259,7 +296,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                     .action_({
                         ~erroneusMainValues[t] = ~erroneusMainMakeDefaults.value(t);
                         ~erroneusMainValues[t].keysValuesDo({ |key, value|
-                            ~erroneusTracks[t].set(key, value);
+                            ~erroneusSetParam.value(t, key, value);
                         });
                         ~erroneusSetTrackDivision.value(t, 0);
                         ~erroneusMainRefresh.value;
@@ -299,6 +336,23 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
 
             StaticText(window, Rect(masterX, topH + 4, 98, 22))
                 .string_("MASTER").font_(Font.default.boldVariant);
+            // Autosave (erroneus-project.scd): open a recovery file, or turn it off.
+            Button(window, Rect(masterX, topH + 30, 98, 24))
+                .states_([["Recover..."]])
+                .toolTip_("Open an autosaved project (crash recovery)")
+                .action_({
+                    if(~erroneusRecoverAutosave.isNil, {
+                        "Autosave needs erroneus-project.scd: evaluate it once, or re-evaluate erroneus-main-gui.scd from a saved document.".warn;
+                    }, {
+                        File.mkdir(~erroneusAutosaveDir);
+                        Dialog.openPanel({ |path| ~erroneusRecoverAutosave.value(path); }, nil, false, ~erroneusAutosaveDir);
+                    });
+                });
+            Button(window, Rect(masterX, topH + 60, 98, 24))
+                .states_([["Autosave on"], ["Autosave off", Color.white, Color.new255(170, 40, 40)]])
+                .value_((~erroneusAutosaveEnabled == false).binaryValue)
+                .toolTip_("Every " ++ (~erroneusAutosaveInterval ? 30) ++ " s, write unsaved changes to a recovery file (never to your project file)")
+                .action_({ |button| ~erroneusAutosaveEnabled = button.value == 0; });
             ~erroneusMainMeters[4] = ~erroneusStereoMeter.value(
                 window, masterX + 6, meterY, meterHeight, "Peak dBFS"
             );
