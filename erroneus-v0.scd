@@ -753,16 +753,90 @@
 ~erroneusSampleMaxFrames = 16777216; // BufRd's 24-bit frame-addressing limit
 ~erroneusSampleReservedBytes = ~erroneusSampleReservedBytes ? 0;
 
+// Seconds to wait for the server to finish reading one channel of a sample.
+~erroneusSampleReadTimeout = ~erroneusSampleReadTimeout ? 60;
+
+// Server replies travel over UDP. While sclang is busy (normalize scans,
+// waveform analysis) meter and playhead replies fill its receive queue, and
+// the kernel drops what does not fit, including a one-off /synced or /b_info.
+// A wait that hangs on one reply would then never end, so these helpers ask
+// again until they are answered.
+
+// Like Server.sync, but resends /sync every second until it is answered.
+// After maxWait seconds it gives up and returns false: the earlier commands
+// have run by then. Call it inside a Routine.
+~erroneusSync = { |server, maxWait = 10|
+    var id, answered = false, responder, start, sent;
+    server = server ? Server.default;
+    id = UniqueID.next;
+    responder = OSCFunc({ answered = true; }, '/synced', server.addr, argTemplate: [id]);
+    start = Main.elapsedTime;
+    while({ answered.not and: { (Main.elapsedTime - start) < maxWait } }, {
+        server.sendMsg(\sync, id);
+        sent = Main.elapsedTime;
+        while({ answered.not and: { (Main.elapsedTime - sent) < 1 } }, { 0.02.wait; });
+    });
+    responder.free;
+    answered
+};
+
+// Read one channel of a file into a new Buffer. done receives the buffer once
+// the server holds the whole read, or nil if the read is not in after
+// ~erroneusSampleReadTimeout seconds or the engine restarted (the buffer is
+// then freed). The buffer is queried again every second, so a lost completion
+// reply only delays done.
+~erroneusSampleReadChannel = { |path, frames, channel, session, done|
+    var buffer, finished = false, check, start;
+    // A query answered before the read is installed reports 0 frames.
+    check = { |buf|
+        if(finished.not and: { buf.numFrames == frames }, {
+            finished = true;
+            done.value(buf);
+        });
+    };
+    buffer = Buffer.readChannel(s, path, numFrames: frames, channels: [channel], action: check);
+    start = Main.elapsedTime;
+    Routine({
+        1.wait;
+        while({ finished.not }, {
+            if((session != ~erroneusSampleSession)
+                or: { (Main.elapsedTime - start) > ~erroneusSampleReadTimeout }, {
+                finished = true;
+                if(session == ~erroneusSampleSession, {
+                    ("Sample read did not finish in " ++ ~erroneusSampleReadTimeout
+                        ++ " s: " ++ path).warn;
+                });
+                if(buffer.bufnum.notNil, { buffer.free; });
+                done.value(nil);
+            }, {
+                buffer.doOnInfo = check;
+                s.sendMsg(\b_query, buffer.bufnum);
+                1.wait;
+            });
+        });
+    }).play(SystemClock);
+};
+
+// Deferred releases still waiting for the server; a project load waits for
+// them so retired buffers leave the memory budget first. With no left buffer
+// only the reserved bytes are released.
+~erroneusSampleFreesPending = 0;
 ~erroneusSampleFreeLater = { |left, right, bytes = 0, session|
-    if(left.notNil, {
+    if(left.isNil, {
+        if(session == ~erroneusSampleSession, {
+            ~erroneusSampleReservedBytes = (~erroneusSampleReservedBytes - bytes).max(0);
+        });
+    }, {
+        ~erroneusSampleFreesPending = ~erroneusSampleFreesPending + 1;
         Routine({
-            left.server.sync;
+            ~erroneusSync.value(left.server);
             left.free;
             if(right.notNil, { right.free; });
             if(session == ~erroneusSampleSession, {
                 ~erroneusSampleReservedBytes =
                     (~erroneusSampleReservedBytes - bytes).max(0);
             });
+            ~erroneusSampleFreesPending = (~erroneusSampleFreesPending - 1).max(0);
         }).play(SystemClock);
     });
 };
@@ -852,7 +926,7 @@
 // The optional action is called once with true when this file is installed,
 // or false when it is rejected or superseded by a later load.
 ~erroneusLoadSample = { |track, path, normalize = true, action|
-    var soundFile, frames, channels, bytes, maxBytes, generation, session, filePath, peaks;
+    var soundFile, frames, channels, bytes, maxBytes, generation, session, filePath, peaks, failed;
     if(~erroneusSampleValidTrack.value(track).not, {
         "Start Erroneus before loading samples; track must be 0-3.".warn;
         action.value(false);
@@ -906,37 +980,45 @@
                         ~erroneusSampleStatus[track] = "Loading: "
                             ++ PathName.new(filePath).fileName;
                         ~erroneusSampleNotify.value;
-                        Buffer.readChannel(
-                            s, filePath, numFrames: frames, channels: [0],
-                            action: { |left|
-                                if(channels == 2, {
-                                    if(~erroneusSampleLoadCurrent.value(
-                                        track, generation, session
-                                    ), {
-                                        Buffer.readChannel(
-                                            s, filePath, numFrames: frames,
-                                            channels: [1],
-                                            action: { |right|
-                                                ~erroneusSampleCommit.value(
-                                                    track, filePath, generation,
-                                                    session, left, right, bytes, peaks, action
-                                                );
-                                            }
-                                        );
-                                    }, {
-                                        ~erroneusSampleFreeLater.value(
-                                            left, nil, bytes, session
-                                        );
-                                        action.value(false);
+                        // A read that never finished leaves the current sample
+                        // playing; put its status back.
+                        failed = { |left|
+                            ~erroneusSampleFreeLater.value(left, nil, bytes, session);
+                            if(~erroneusSampleLoadCurrent.value(track, generation, session), {
+                                ~erroneusSampleStatus[track] = if(~erroneusSamplePaths[track].isNil, {
+                                    "No sample loaded"
+                                }, {
+                                    "Sample: " ++ PathName.new(~erroneusSamplePaths[track]).fileName
+                                });
+                                ~erroneusSampleNotify.value;
+                            });
+                            action.value(false);
+                        };
+                        ~erroneusSampleReadChannel.value(filePath, frames, 0, session, { |left|
+                            case
+                            { left.isNil } { failed.value(nil); }
+                            { channels == 2 } {
+                                if(~erroneusSampleLoadCurrent.value(track, generation, session), {
+                                    ~erroneusSampleReadChannel.value(filePath, frames, 1, session, { |right|
+                                        if(right.isNil, { failed.value(left); }, {
+                                            ~erroneusSampleCommit.value(
+                                                track, filePath, generation,
+                                                session, left, right, bytes, peaks, action
+                                            );
+                                        });
                                     });
                                 }, {
-                                    ~erroneusSampleCommit.value(
-                                        track, filePath, generation,
-                                        session, left, nil, bytes, peaks, action
-                                    );
+                                    ~erroneusSampleFreeLater.value(left, nil, bytes, session);
+                                    action.value(false);
                                 });
                             }
-                        );
+                            {
+                                ~erroneusSampleCommit.value(
+                                    track, filePath, generation,
+                                    session, left, nil, bytes, peaks, action
+                                );
+                            };
+                        });
                     });
                 });
             });

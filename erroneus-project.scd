@@ -610,7 +610,10 @@
                 });
             });
         });
-        if(unloaded, { Server.default.sync; Server.default.sync; 0.05.wait; });
+        if(unloaded, {
+            var start = Main.elapsedTime;
+            while({ (~erroneusSampleFreesPending ? 0) > 0 and: { (Main.elapsedTime - start) < 15 } }, { 0.05.wait; });
+        });
         if(alive.value, {
             4.do({ |t|
                 if(wanted[t].notNil and: { results[t].isNil }, {

@@ -403,7 +403,8 @@
             var t, p;
             t = Buffer.loadCollection(server, padded[0], 1);
             p = Buffer.loadCollection(server, padded[1], 1);
-            server.sync;
+            // A lost /synced reply must not leave the sequence unpushed.
+            if(~erroneusSync.notNil, { ~erroneusSync.value(server); }, { server.sync; });
             ~erroneusSeqBuffers[track] = [t, p];
             ~erroneusTracks[track].set(
                 \seqTimeBuf, t.bufnum, \seqParamBuf, p.bufnum, \seqBeats, table[\beats]
