@@ -33,6 +33,7 @@ Each track needs a loaded audio file to make sound; an unloaded track is silent.
 - Per-track full-file mono/stereo sample loading with a configurable session memory budget, paired stereo file buffers.
 - Granular playback with position, scan speed, random drift, density, duration, and pitch.
 - An eight-mode per-track resonator bank, smooth distortion, and stereo reverb.
+- A per-track EQ insert slot with switchable modules; the default is a stepped four-band EQ inspired by the API 550B.
 
 ### Key controls
 
@@ -55,7 +56,27 @@ Each track needs a loaded audio file to make sound; an unloaded track is silent.
 
 ## Main panel (all four tracks)
 
-`erroneus-main-gui.scd` opens a consolidated panel: one column per track (grain sync, reset, mute, a vertical level fader with stereo meters, and 14 sound-shaping sliders), plus master stereo meters, with master BPM/transport and SILENCE ALL on top. The **Samples...** and **Modulation...** buttons open the existing sample and modulation dialogs. It keeps its own state, so it can run alongside or instead of `erroneus-gui.scd`.
+`erroneus-main-gui.scd` opens a consolidated panel: one column per track (grain sync, reset, mute, a vertical level fader with stereo meters, 14 sound-shaping sliders and an EQ box), plus master stereo meters, with master BPM/transport and SILENCE ALL on top. The **Samples...** and **Modulation...** buttons open the existing sample and modulation dialogs. It keeps its own state, so it can run alongside or instead of `erroneus-gui.scd`.
+
+### EQ
+
+Each track column in the main panel ends with a tinted **EQ** box. The menu picks the track's EQ module (or **Off**), and the button beside it switches the EQ in or out. The default module, **550 4-band**, is inspired by the API 550B:
+
+- four bands (LF, LMF, HMF, HF), each with a frequency knob that steps through seven fixed frequencies and a gain knob that steps through 0, ±2, 4, 6, 9 and 12 dB;
+- **Peak/Shelf** switches on LF and HF;
+- bandwidth that narrows as gain grows, so small moves are broad and big boosts are focused.
+
+The EQ sits after the reverb and before the Level fader, so the track meters show its effect. Every track starts with the EQ in and all bands at 0 dB, which leaves the sound unchanged. **Reset track** flattens it again. Each track remembers the settings of every module, so switching modules and back loses nothing. EQ settings are saved in projects. From code:
+
+```supercollider
+~erroneusSetEqParam.value(0, \lmfFreq, 1000);  // track 1: LMF at 1 kHz
+~erroneusSetEqParam.value(0, \lmfGain, 4);     // +4 dB (values snap to the nearest step)
+~erroneusSetEqParam.value(0, \hfShelf, 1);     // HF band as a shelf
+~erroneusSetEqParam.value(0, \on, 0);          // EQ out
+~erroneusSetEqModule.value(0, \off);           // empty slot: no EQ synth at all
+```
+
+New EQ modules are added in `erroneus-eq.scd` (see *EQ insert slot* in ARCHITECTURE.md).
 
 ## Slider testing panel
 
@@ -230,7 +251,7 @@ Initial target: Dell Latitude 7300, 32 GB RAM, Linux, 48 kHz, 256-sample audio b
 **Save...** and **Open...** in the main panel's top bar write and read the whole project as one file (`.erroneus`, JSON inside). The main window title shows the open project's name. A project holds:
 
 - tempo, clock run/pause and the click level;
-- for each track: its sample and whether it was peak-normalized, the 14 sound parameters, the four modulators (including sync divisions), mute, grain sync, playback mode, loop length, rate, edge fades and onset snap;
+- for each track: its sample and whether it was peak-normalized, the 14 sound parameters, the EQ module and settings, the four modulators (including sync divisions), mute, grain sync, playback mode, loop length, rate, edge fades and onset snap;
 - onset sensitivity, manually added, removed and dragged markers, the selected regions, and the step sequence with its tails and rolls (and whether it was playing).
 
 Audio is referenced, not copied into the project. Each sample is stored by a path relative to the project file and by its absolute path. Opening tries the relative path, then the absolute one, then a file with the same name beside the project, so a folder holding the project and its samples can be moved or copied as a whole. A sample that cannot be found leaves its track empty; every other setting still loads and a warning names the missing file. Opening a project replaces the current state. Samples that are already loaded the same way are kept, not reloaded.

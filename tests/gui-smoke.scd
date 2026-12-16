@@ -122,6 +122,35 @@ if(~erroneusOpenGUI.isNil, {
             if((~erroneusMainValues[0][\position] - 0.35).abs > 0.001, {
                 Error("Main GUI slider leaked into another track").throw;
             });
+            // EQ box: built from the module metadata, writes the engine store,
+            // rebuilds when the module changes, and is reset by Reset track.
+            if(~erroneusMainEqBoxes.size != 4 or: { ~erroneusMainEqBuiltFor[1] != \eq550 }, {
+                Error("Main GUI needs a 550 EQ box per track").throw;
+            });
+            {
+                var w = ~erroneusMainEqWidgets[1].detect({ |w| w[0] == \lmfGain });
+                w[1].valueAction_(0.83);
+                if(~erroneusEqStates[1][\settings][\eq550][\lmfGain] != 6 or: { w[2].string != "+6 dB" }, {
+                    Error("EQ gain knob must snap to a step: " ++ ~erroneusEqStates[1][\settings][\eq550][\lmfGain]).throw;
+                });
+                if(~erroneusEqStates[0][\settings][\eq550][\lmfGain] != 0, { Error("EQ knob leaked into another track").throw; });
+                ~erroneusMainEqWidgets[1].detect({ |w| w[0] == \hfShelf })[1].valueAction_(1);
+                if(~erroneusEqStates[1][\settings][\eq550][\hfShelf] != 1, { Error("EQ shelf button").throw; });
+            }.value;
+            ~erroneusSetEqModule.value(1, \off);
+            0.05.wait;
+            if(~erroneusMainEqBuiltFor[1] != \off or: { ~erroneusMainEqWidgets[1].size != 0 }, {
+                Error("EQ box must rebuild for the Off module").throw;
+            });
+            ~erroneusSetEqModule.value(1, \eq550);
+            0.05.wait;
+            if(~erroneusEqStates[1][\settings][\eq550][\lmfGain] != 6, { Error("Switching modules must keep settings").throw; });
+            ~erroneusResetEq.value(1);
+            0.05.wait;
+            if(~erroneusEqStates[1][\settings][\eq550][\lmfGain] != 0
+                or: { ~erroneusMainEqWidgets[1].detect({ |w| w[0] == \lmfGain })[2].string != "0 dB" }, {
+                Error("EQ reset must return to flat and redraw").throw;
+            });
             ~erroneusMainTempoBox.valueAction_(101);
             if(~erroneusBPM != 101, { Error("Main GUI tempo failed").throw; });
             ~erroneusMainTempoSlider.valueAction_(0.5);

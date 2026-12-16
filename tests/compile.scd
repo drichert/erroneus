@@ -16,6 +16,28 @@ try({
     ~erroneusMakeClockDef.value.asBytes;
     ~erroneusMakeMetronomeDef.value.asBytes;
     ~erroneusMakeMasterDef.value.asBytes;
+    ~erroneusMakeTrackOutDef.value.asBytes;
+    // Every registered EQ module compiles, and its metadata is consistent.
+    if(~erroneusEqModule.value(\eq550).isNil or: { ~erroneusEqDefaultModuleId.value != \eq550 }, {
+        Error("550 EQ module must be registered and the default").throw;
+    });
+    ~erroneusEqModuleList.do({ |m|
+        var def = m[\makeDef] !? { |make| make.value };
+        var keys = m[\params].collect(_[\key]);
+        if(def.notNil, {
+            def.asBytes;
+            if(def.allControlNames.collect(_.name).includes(\bus).not, { Error(m[\id] ++ " needs a bus control").throw; });
+            keys.do({ |k| if(def.allControlNames.collect(_.name).includes(k).not, { Error(m[\id] ++ " lacks control " ++ k).throw; }); });
+        });
+        (m[\bands].collect(_[\keys]).flatten ++ m[\switches]).do({ |k|
+            if(keys.includes(k).not, { Error(m[\id] ++ " lays out unknown param " ++ k).throw; });
+        });
+        m[\params].do({ |p|
+            if(p[\steps].includes(p[\default]).not or: { p[\steps] != p[\steps].copy.sort }, {
+                Error(m[\id] ++ "." ++ p[\key] ++ " needs ascending steps holding its default").throw;
+            });
+        });
+    });
     if(~erroneusLoopBeats != [0.25, 0.5, 1, 2, 4, 8, 16, 32, 64], { Error("Invalid loop lengths").throw; });
     // Region cycling and loop phase both assume each length divides the 64-beat cycle.
     if(~erroneusLoopBeats.any({ |b| ((64 / b) - (64 / b).round).abs > 1e-9 }), {

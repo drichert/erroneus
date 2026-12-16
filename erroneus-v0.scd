@@ -112,7 +112,7 @@
 ~erroneusSetTrackMute = { |track, muted|
     if(~erroneusSampleValidTrack.value(track) and: { [0, 1].includes(muted) }, {
         ~erroneusTrackMutes[track] = muted;
-        ~erroneusTracks[track].set(\mute, muted);
+        ~erroneusTrackOuts !? { |a| a[track].set(\mute, muted) };
         {
             if(~erroneusMainRefreshMute.notNil, { ~erroneusMainRefreshMute.value; });
             if(~erroneusGuiRefreshMute.notNil, { ~erroneusGuiRefreshMute.value; });
@@ -162,9 +162,116 @@
         ~erroneusTrackParams[track][key] = value;
     });
 };
+// Level lives on the track's output strip; every other parameter on the track synth.
+~erroneusParamNode = { |track, key|
+    if(key == \amp, { ~erroneusTrackOuts !? { |a| a[track] } }, { ~erroneusTracks !? { |a| a[track] } })
+};
 ~erroneusSetParam = { |track, key, value|
     ~erroneusRecordParam.value(track, key, value);
-    if(~erroneusTracks.notNil, { ~erroneusTracks[track].set(key, value); });
+    ~erroneusParamNode.value(track, key).set(key, value);
+};
+
+// ---- EQ insert slot ----
+// Each track's chain is: track synth -> private stereo track bus -> EQ insert
+// (a module synth processing that bus in place) -> output strip (level,
+// limiter, meter, mute) -> mix bus. Modules are registered by erroneus-eq.scd;
+// "Off" runs no synth at all. The selection and every module's settings are
+// kept per track, so switching modules and back restores what was set.
+~erroneusEqModuleList = [(id: \off, name: "Off", params: [], bands: [], switches: [])];
+~erroneusEqRegister = { |module|
+    var at = ~erroneusEqModuleList.detectIndex({ |m| m[\id] == module[\id] });
+    if(at.isNil, { ~erroneusEqModuleList = ~erroneusEqModuleList.add(module) }, {
+        ~erroneusEqModuleList[at] = module;
+    });
+};
+if(thisProcess.nowExecutingPath.notNil and: {
+    File.exists(thisProcess.nowExecutingPath.dirname +/+ "erroneus-eq.scd")
+}, {
+    thisProcess.interpreter.executeFile(thisProcess.nowExecutingPath.dirname +/+ "erroneus-eq.scd");
+}, {
+    "erroneus-eq.scd was not found beside erroneus-v0.scd; only EQ Off is available.".warn;
+});
+~erroneusEqModule = { |id| ~erroneusEqModuleList.detect({ |m| m[\id] == id }) };
+~erroneusEqParamSpec = { |id, key|
+    (~erroneusEqModule.value(id) !? { |m| m[\params].detect({ |p| p[\key] == key }) })
+};
+~erroneusEqDefaultModuleId = { if(~erroneusEqModule.value(\eq550).notNil, \eq550, \off) };
+// The allowed step nearest to value (the step itself, so includes/== work).
+~erroneusEqSnap = { |spec, value|
+    if(value.isNumber, { spec[\steps].minItem({ |s| (s - value).abs }) }, { spec[\default] })
+};
+~erroneusEqModuleDefaults = { |id|
+    var d = IdentityDictionary.new;
+    (~erroneusEqModule.value(id) !? { |m| m[\params] } ? []).do({ |p| d[p[\key]] = p[\default] });
+    d
+};
+~erroneusEqDefaultState = {
+    var settings = IdentityDictionary.new;
+    ~erroneusEqModuleList.do({ |m| settings[m[\id]] = ~erroneusEqModuleDefaults.value(m[\id]) });
+    (module: ~erroneusEqDefaultModuleId.value, settings: settings)
+};
+~erroneusEqStates = Array.fill(4, { ~erroneusEqDefaultState.value });
+~erroneusEqSynths = Array.fill(4, nil);
+
+~erroneusEqNotify = {
+    if(~erroneusMainRefreshEq.notNil, { { ~erroneusMainRefreshEq.value; }.defer; });
+};
+
+// Replace the track's insert synth with one for its current module. Runs only
+// with a live engine; the new synth goes straight after the track synth, so it
+// sits before that track's output strip.
+~erroneusEqRestartInsert = { |track|
+    var module, old, settings;
+    if(~erroneusTrackBuses.notNil and: { ~erroneusTracks.notNil } and: { ~erroneusTracks[track].notNil }, {
+        module = ~erroneusEqModule.value(~erroneusEqStates[track][\module]);
+        settings = ~erroneusEqStates[track][\settings][module[\id]];
+        old = ~erroneusEqSynths[track];
+        Server.default.makeBundle(nil, {
+            if(old.notNil, { old.free; });
+            ~erroneusEqSynths[track] = module[\defName] !? { |defName|
+                Synth.after(~erroneusTracks[track], defName,
+                    [\bus, ~erroneusTrackBuses[track].index] ++ settings.asKeyValuePairs)
+            };
+        });
+    });
+};
+
+~erroneusSetEqModule = { |track, id|
+    if(track.isInteger and: { track >= 0 and: { track < 4 } } and: { ~erroneusEqModule.value(id).notNil }, {
+        if(~erroneusEqStates[track][\module] != id, {
+            ~erroneusEqStates[track][\module] = id;
+            ~erroneusEqRestartInsert.value(track);
+        });
+        ~erroneusEqNotify.value;
+    }, {
+        ("Choose track 0-3 and an EQ module: " ++ ~erroneusEqModuleList.collect(_[\id])).warn;
+    });
+};
+
+// Set one parameter of a module (the track's current module by default). The
+// value snaps to the nearest step. Another module's settings are stored for
+// when it is selected.
+~erroneusSetEqParam = { |track, key, value, id|
+    var spec;
+    id = id ? (~erroneusEqStates !? { |a| a[track] !? { |s| s[\module] } });
+    spec = ~erroneusEqParamSpec.value(id, key);
+    if(track.isInteger and: { track >= 0 and: { track < 4 } } and: { spec.notNil }, {
+        value = ~erroneusEqSnap.value(spec, value);
+        ~erroneusEqStates[track][\settings][id][key] = value;
+        if(id == ~erroneusEqStates[track][\module], {
+            ~erroneusEqSynths[track] !? { |synth| synth.set(key, value) };
+        });
+        ~erroneusEqNotify.value;
+    }, {
+        ("Unknown EQ parameter " ++ key ++ " for module " ++ id ++ " on track " ++ track).warn;
+    });
+};
+
+// Back to the default module with every module flat.
+~erroneusResetEq = { |track|
+    ~erroneusEqStates[track] = ~erroneusEqDefaultState.value;
+    ~erroneusEqRestartInsert.value(track);
+    ~erroneusEqNotify.value;
 };
 
 // Loop lengths divide the master 64-beat cycle exactly.
@@ -270,8 +377,8 @@
 };
 ~erroneusRefreshMetering = {
     var enabled = (~erroneusMeterClients.size > 0).binaryValue;
-    if(~erroneusTracks.notNil, {
-        ~erroneusTracks.do({ |track| if(track.notNil, { track.set(\meterEnabled, enabled); }); });
+    if(~erroneusTrackOuts.notNil, {
+        ~erroneusTrackOuts.do({ |strip| if(strip.notNil, { strip.set(\meterEnabled, enabled); }); });
     });
     if(~erroneusMaster.notNil, { ~erroneusMaster.set(\meterEnabled, enabled); });
 };
@@ -283,8 +390,8 @@
             {
                 var node;
                 if(index == 4, { node = ~erroneusMaster; }, {
-                    if(~erroneusTracks.notNil and: { index >= 0 and: { index < 4 } }, {
-                        node = ~erroneusTracks[index];
+                    if(~erroneusTrackOuts.notNil and: { index >= 0 and: { index < 4 } }, {
+                        node = ~erroneusTrackOuts[index];
                     });
                 });
                 if(~erroneusMeterClients.size > 0 and: { node.notNil and: { node.nodeID == nodeID } }, {
@@ -360,12 +467,25 @@
     })
 };
 
+// A track's output strip, after its EQ insert: level, safety limiter, meter
+// tap and mute. Reads the track's private stereo bus, writes the mix bus.
+~erroneusMakeTrackOutDef = {
+    SynthDef(\erroneusTrackOut, { |in = 0, out = 0, voice = 0, amp = 0.25, mute = 0, meterEnabled = 0|
+        var trackLevel, outputSignal;
+        trackLevel = Lag.kr(amp.clip(0, 1), 0.02);
+        outputSignal = Limiter.ar(LeakDC.ar(In.ar(in, 2) * trackLevel), 0.7);
+        // Meter the post-fader signal even when the track is muted.
+        ~erroneusMeterSignal.value(outputSignal, meterEnabled, voice);
+        Out.ar(out, outputSignal * Lag.kr(1 - mute.clip(0, 1), 0.02));
+    })
+};
+
 ~erroneusMakeTrackDef = {
     SynthDef(\erroneusTrack, {
         |out = 0, sampleBuf = 0, sampleRightBuf = 0, loaded = 0, startOffset = 0, clockPhaseBus = 0, clockDivision = 0,
          samplePlayback = 0, sampleBeats = 4,
          voice = 0,
-         amp = 0.25, mute = 0, grainMix = 0.8, density = 15,
+         grainMix = 0.8, density = 15,
          grainDur = 0.22, pitch = 1, position = 0.35,
          scanHz = 0, spray = 0,
          ringMix = 0, root = 110, ringTime = 0.15,
@@ -375,7 +495,7 @@
          mod2Wave = 2, mod2Target = 0, mod2Rate = 0.30, mod2Depth = 0, mod2SyncDivision = 0,
          mod3Wave = 3, mod3Target = 0, mod3Rate = 0.60, mod3Depth = 0, mod3SyncDivision = 0,
          mod4Wave = 4, mod4Target = 0, mod4Rate = 1.00, mod4Depth = 0, mod4SyncDivision = 0,
-         seqOn = 0, seqTimeBuf = 0, seqParamBuf = 0, seqBeats = 4, bpm = 120, meterEnabled = 0, playheadEnabled = 0,
+         seqOn = 0, seqTimeBuf = 0, seqParamBuf = 0, seqBeats = 4, bpm = 120, playheadEnabled = 0,
          regionBuf = 0, regionCumBuf = 0, regionCount = 0, directRate = 1, fadeInMs = 2, fadeOutMs = 2|
 
         var material, sampleDirect;
@@ -385,7 +505,7 @@
         var grainTrigger, freeGrainTrigger, beatPhase, barPhase, gridPhase, gridTrigger;
         var clockSignals, clockReset, clockGate;
         var granular, sound, ring, colored;
-        var outputSignal, trackLevel, drift;
+        var outputSignal, drift;
         var waveSignal, modFor, m1, m2, m3, m4;
         var effectivePosition, effectiveScan, effectiveSpray, effectiveDensity;
         var effectiveDuration, effectivePitch, effectiveGrainMix;
@@ -725,11 +845,8 @@
         outputSignal = FreeVerb2.ar(
             colored[0], colored[1], effectiveSpace, 0.72, 0.4
         );
-        trackLevel = Lag.kr(amp.clip(0, 1), 0.02);
-        outputSignal = Limiter.ar(LeakDC.ar(outputSignal * trackLevel), 0.7);
-        // Meter the post-fader signal even when the track is muted.
-        ~erroneusMeterSignal.value(outputSignal, meterEnabled, voice);
-        Out.ar(out, outputSignal * Lag.kr(1 - mute.clip(0, 1), 0.02));
+        // Pre-fader, to the track bus: EQ insert and output strip follow.
+        Out.ar(out, outputSignal);
     })
 };
 
@@ -1095,6 +1212,12 @@
         ~erroneusGroup = nil;
     });
     ~erroneusClock = nil;
+    ~erroneusTrackOuts = nil;
+    ~erroneusEqSynths = Array.fill(4, nil);
+    if(~erroneusTrackBuses.notNil, {
+        ~erroneusTrackBuses.do(_.free);
+        ~erroneusTrackBuses = nil;
+    });
     ~erroneusMetronome = nil;
     ~erroneusMaster = nil;
     if(~erroneusMixBus.notNil, {
@@ -1165,6 +1288,8 @@
         ~erroneusMakeClockDef.value.add;
         ~erroneusMakeMetronomeDef.value.add;
         ~erroneusMakeTrackDef.value.add;
+        ~erroneusMakeTrackOutDef.value.add;
+        ~erroneusEqModuleList.do({ |m| m[\makeDef] !? { |make| make.value.add } });
         ~erroneusMakeMasterDef.value.add;
         Routine({
             s.sync;
@@ -1189,7 +1314,9 @@
 
             // A new session starts every track from its defaults.
             ~erroneusTrackParams = Array.fill(4, { |i| ~erroneusDefaultParams.value(i) });
+            ~erroneusEqStates = Array.fill(4, { ~erroneusEqDefaultState.value });
             ~erroneusMetronomeLevel = 0;
+            ~erroneusTrackBuses = Array.fill(4, { Bus.audio(s, 2) });
             ~erroneusClockPhaseBus = Bus.audio(s, 5);
             ~erroneusMixBus = Bus.audio(s, 2);
             ~erroneusGroup = Group.head(s);
@@ -1201,7 +1328,7 @@
             ]);
             ~erroneusTracks = Array.fill(4, { |i|
                 Synth.tail(~erroneusGroup, \erroneusTrack, [
-                    \out, ~erroneusMixBus.index,
+                    \out, ~erroneusTrackBuses[i].index,
                     \clockPhaseBus, ~erroneusClockPhaseBus.index,
                     \sampleBuf, ~erroneusIdleBuffers[i].bufnum,
                     \sampleRightBuf, ~erroneusIdleBuffers[i].bufnum,
@@ -1213,6 +1340,16 @@
                     \regionCumBuf, ~erroneusRegionCumBuffers[i].bufnum
                 ] ++ ~erroneusTrackParams[i].asKeyValuePairs)
             });
+            // Strips after every track; each EQ insert goes right after its track.
+            ~erroneusTrackOuts = Array.fill(4, { |i|
+                Synth.tail(~erroneusGroup, \erroneusTrackOut, [
+                    \in, ~erroneusTrackBuses[i].index,
+                    \out, ~erroneusMixBus.index,
+                    \voice, i,
+                    \amp, ~erroneusTrackParams[i][\amp]
+                ])
+            });
+            4.do({ |i| ~erroneusEqRestartInsert.value(i); });
 
             ~erroneusMetronome = Synth.tail(~erroneusGroup, \erroneusMetronome, [
                 \phaseBus, ~erroneusClockPhaseBus.index,
@@ -1262,7 +1399,9 @@ if(~erroneusCompileOnly != true, { ~erroneusStart.value; });
 // ~erroneusTracks[0].set(\spray, 0.12, \density, 30, \grainDur, 0.09);
 // ~erroneusTracks[1].set(\drive, 0.5, \ringMix, 0.8);
 // ~erroneusTracks[2].set(\pitch, -1, \scanHz, -0.02, \space, 0.7);
-// ~erroneusTracks.do({ |t| t.set(\amp, 0.07); });
+// 4.do({ |i| ~erroneusSetParam.value(i, \amp, 0.07); });
+// ~erroneusSetEqParam.value(0, \lmfGain, 4);  // track 1: +4 dB at the LMF frequency
+// ~erroneusSetEqModule.value(0, \off);         // track 1: EQ slot empty
 // Four independent modulators per track, depth = 0 until enabled.
 // ~erroneusTracks[0].set(\mod1Wave, 0, \mod1Target, 1, \mod1Rate, 0.2, \mod1Depth, 0.5);
 // ~erroneusSetTempo.value(128); // Global internal transport: 30-300 BPM.

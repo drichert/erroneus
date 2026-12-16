@@ -123,6 +123,15 @@ thisProcess.interpreter.executeFile("erroneus-project.scd");
         if(track[\playback][\mode] != \free or: { ~erroneusLoopBeats.includes(track[\playback][\beats]).not }, {
             fail.("playback must validate (beats must be the list's own value)") });
         if(track[\grainDivision] != 0, { fail.("invalid grain division must default") });
+        if(track[\eq][\module] != \eq550 or: { track[\eq][\settings][\eq550][\lmfGain] != 0 }, {
+            fail.("a file without EQ loads the default module, flat") });
+        track = ~erroneusProjectDecode.value(
+            "{\"format\": \"erroneus-project\", \"version\": 1, \"tracks\": [{\"eq\": {\"module\": \"nope\","
+            ++ " \"settings\": {\"eq550\": {\"hfGain\": \"5\", \"lfFreq\": 99999}, \"nope\": {\"x\": 1}}}}]}"
+        )[\tracks][0][\eq];
+        if(track[\module] != \eq550 or: { track[\settings][\nope].notNil }, { fail.("unknown EQ modules must be dropped") });
+        if(track[\settings][\eq550][\hfGain] != 4 or: { track[\settings][\eq550][\lfFreq] != 400 }, {
+            fail.("EQ values must snap to their steps") });
         if(project[\tracks][3][\params][\pitch] != -0.75, { fail.("missing tracks must take their defaults") });
 
         // ---- A running session, faked ----
@@ -147,6 +156,10 @@ thisProcess.interpreter.executeFile("erroneus-project.scd");
         ~erroneusSetParam.value(0, \mod2Target, 3);
         ~erroneusSetParam.value(0, \mod2Depth, 0.4);
         ~erroneusSetModSyncDivision.value(0, 0, 8);
+        ~erroneusSetEqParam.value(0, \lmfGain, 9);
+        ~erroneusSetEqParam.value(0, \hfShelf, 1);
+        ~erroneusSetEqModule.value(2, \off);
+        ~erroneusSetEqParam.value(2, \lfFreq, 40, \eq550);
 
         entry = original;
         entry[\key] = [1, 1, samplePath];
@@ -200,6 +213,8 @@ thisProcess.interpreter.executeFile("erroneus-project.scd");
                 ~erroneusSetParam.value(2, \grainDur, 0.22);
                 ~erroneusSetParam.value(0, \mod2Target, 0);
                 ~erroneusSetModSyncDivision.value(0, 0, 0);
+                ~erroneusResetEq.value(0);
+                ~erroneusResetEq.value(2);
                 ~erroneusSetTrackMute.value(1, 0);
                 ~erroneusSetTrackDivision.value(0, 0);
                 ~erroneusSetSamplePlayback.value(0, 0, 4);
@@ -219,6 +234,9 @@ thisProcess.interpreter.executeFile("erroneus-project.scd");
                         if(~erroneusTrackParams[0][\amp] != 0.5 or: { ~erroneusTrackParams[2][\grainDur] != 0.9 }, { fail.("params not restored") });
                         if(~erroneusTrackParams[0][\mod2Target] != 3 or: { ~erroneusTrackParams[0][\mod1SyncDivision] != 8 }, {
                             fail.("modulators not restored") });
+                        if(~erroneusEqStates[0][\settings][\eq550][\lmfGain] != 9 or: { ~erroneusEqStates[0][\settings][\eq550][\hfShelf] != 1 }
+                            or: { ~erroneusEqStates[2][\module] != \off } or: { ~erroneusEqStates[2][\settings][\eq550][\lfFreq] != 40 }, {
+                            fail.("EQ not restored: " ++ ~erroneusEqStates) });
                         if(~erroneusTrackMutes != [0, 1, 0, 0] or: { ~erroneusTrackDivisions[0] != 4 }, { fail.("mute/grain sync not restored") });
                         if(~erroneusPlaybackModes[0] != 4 or: { ~erroneusPlaybackBeats[0] != 8 } or: { ~erroneusDirectRates[0] != -0.5 }
                             or: { ~erroneusEdgeFades[0] != [10, 20] } or: { ~erroneusSnapOnsets[0].not }, { fail.("playback not restored") });

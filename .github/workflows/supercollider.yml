@@ -88,6 +88,12 @@ jobs:
           set -o pipefail
           timeout 60s xvfb-run -a sclang -D tests/gain-render.scd 2>&1 | tee /tmp/erroneus-sc-gain.log
           grep -q "ERRONEUS_GAIN_RENDER_OK" /tmp/erroneus-sc-gain.log
+      - name: Render EQ module offline
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 60s xvfb-run -a sclang -D tests/eq-render.scd 2>&1 | tee /tmp/erroneus-sc-eq.log
+          grep -q "ERRONEUS_EQ_RENDER_OK" /tmp/erroneus-sc-eq.log
       - name: Smoke-test Qt slider GUI with virtual display
         shell: bash
         run: |

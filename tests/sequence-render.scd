@@ -1,4 +1,4 @@
-// Renders the track synth offline (no audio device, scsynth in NRT mode) with a
+// Renders the track synth and its output strip offline (no audio device, scsynth in NRT mode) with a
 // sequence and checks when and what it plays. 120 BPM: one beat is 0.5 s.
 (
 var rate = 48000, fail = { |m| Error(m).throw };
@@ -28,6 +28,7 @@ try({
         score = Score([
             [0.0, [\d_recv, ~erroneusMakeClockDef.value.asBytes]],
             [0.0, [\d_recv, ~erroneusMakeTrackDef.value.asBytes]],
+            [0.0, [\d_recv, ~erroneusMakeTrackOutDef.value.asBytes]],
             [0.0, [\b_allocRead, 0, wavPath]],
             [0.0, [\b_alloc, 1, 1024]],
             [0.0, [\b_alloc, 2, 1024 * 8]],
@@ -37,9 +38,10 @@ try({
             [0.0, [\g_new, 1]],
             // Phase bus 10 is private (outputs 0-1, inputs 2-3).
             [0.0, [\s_new, \erroneusClock, 1000, 0, 1, \phaseBus, 10, \bpm, 120]],
-            [0.01, [\s_new, \erroneusTrack, 1001, 1, 1, \clockPhaseBus, 10,
+            [0.01, [\s_new, \erroneusTrackOut, 1002, 1, 1, \in, 20, \out, 0, \amp, 0.5]],
+            [0.01, [\s_new, \erroneusTrack, 1001, 2, 1002, \out, 20, \clockPhaseBus, 10,
                 \sampleBuf, 0, \sampleRightBuf, 0, \loaded, 1, \grainMix, 0, \ringMix, 0,
-                \drive, 0, \space, 0, \amp, 0.5,
+                \drive, 0, \space, 0,
                 \seqOn, 1, \seqTimeBuf, 1, \seqParamBuf, 2, \seqBeats, table[\beats], \bpm, 120]],
             [4.0, [\c_set, 0, 0]]
         ]);
