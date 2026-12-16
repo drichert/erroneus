@@ -109,7 +109,7 @@ Open `erroneus-sample-gui.scd` after starting the engine. Each track has **Load 
 - `BufRd` uses floating-point frame positions and is limited to **16,777,216 frames per file** in this implementation (about 5 minutes 50 seconds at 48 kHz). Larger files are explicitly rejected, not silently clipped. Disk streaming / segmented long-file playback is future work.
 - Loading is asynchronous. Stereo channel buffers are installed together after both complete. A superseded load cannot replace the latest file; retired buffers are released only after server synchronization.
 - Loading a file switches the track to it; unloading leaves the track silent.
-- Source replacement and mode changes are not crossfaded or quantized yet, so clicks remain possible. No persistence or disk streaming yet.
+- Source replacement and mode changes are not crossfaded or quantized yet, so clicks remain possible. No disk streaming yet.
 - Individual files are peak-normalized by default, using one gain across both channels. To preserve recorded levels (including the balance of aligned stems), select **Load at original level** in the sample manager or call `~erroneusLoadSample.value(track, path, false)`. The setting applies to future loads; reload a file to change its gain policy.
 
 **Stem mode** plays the entire file at its original pitch and speed, with the same server-side downbeat across all tracks. It loops at the original file length rather than at the clock's 64-beat cycle. Pause holds its playhead, resume continues, and Reset clock returns all stems to frame zero. Importantly, different-length stem files will eventually drift apart after their respective loop boundaries; use aligned, equal-length exports for full-track remixes.
@@ -225,9 +225,42 @@ It compiles the actual `\erroneusTrack` and `\erroneusClock` SynthDefs, includin
 
 Initial target: Dell Latitude 7300, 32 GB RAM, Linux, 48 kHz, 256-sample audio buffer. Increase to 512 samples or lower grain density if audio breaks up.
 
+## Saving and opening projects
+
+**Save...** and **Open...** in the main panel's top bar write and read the whole project as one file (`.erroneus`, JSON inside). The main window title shows the open project's name. A project holds:
+
+- tempo, clock run/pause and the click level;
+- for each track: its sample and whether it was peak-normalized, the 14 sound parameters, the four modulators (including sync divisions), mute, grain sync, playback mode, loop length, rate, edge fades and onset snap;
+- onset sensitivity, manually added, removed and dragged markers, the selected regions, and the step sequence with its tails and rolls (and whether it was playing).
+
+Audio is referenced, not copied into the project. Each sample is stored by a path relative to the project file and by its absolute path. Opening tries the relative path, then the absolute one, then a file with the same name beside the project, so a folder holding the project and its samples can be moved or copied as a whole. A sample that cannot be found leaves its track empty; every other setting still loads and a warning names the missing file. Opening a project replaces the current state. Samples that are already loaded the same way are kept, not reloaded.
+
+Loading is asynchronous: settings apply at once, then samples load, onset analysis runs, and markers, selections and sequences are restored as each file is ready. The Samples window need not be open. Undo history, waveform zoom and window layout are not saved.
+
+From code:
+
+```supercollider
+~erroneusSaveProject.value("~/music/erroneus/night.erroneus");
+~erroneusLoadProject.value("~/music/erroneus/night.erroneus", { |warnings| warnings.postln; });
+```
+
+Only values set through the panels or the `~erroneusSet...` functions are saved. A direct `~erroneusTracks[i].set(...)` bypasses the parameter store. Use `~erroneusSetParam.value(i, \key, value)` to set a value and have it saved.
+
+### Autosave
+
+Erroneus autosaves for crash recovery. Every 30 seconds, if anything has changed since the engine started or since the last Save or Open, the whole project is written to a file of its own in `Platform.userAppSupportDir/erroneus-autosave` (on Linux, `~/.local/share/SuperCollider/erroneus-autosave`). The file is named by date, time and project name, for example `261215_180634-night.erroneus`. Autosave never writes over your project file, and it waits while a project, a sample or an onset analysis is still loading. Stopping the engine writes one last autosave. The newest 20 files are kept.
+
+**Recover...** in the main panel's master column opens an autosave. It loads like any project, but as an unsaved one: use **Save...** to keep it. **Autosave on/off** below it turns autosave off for this session. From code:
+
+```supercollider
+~erroneusAutosaveList.value;                      // autosave files, newest first
+~erroneusRecoverAutosave.value(~erroneusAutosaveList.value[0]);
+~erroneusAutosaveEnabled = false;                 // also: ~erroneusAutosaveInterval, ~erroneusAutosaveKeep, ~erroneusAutosaveDir
+```
+
 ## What is not implemented yet
 
-Scene recall, modulation-to-modulation routing, cross-track sends, per-stage audio buses, persistent projects, and a production performance GUI. Stereo file playback/granulation is experimental and unverified on hardware. The resonator bank has eight modes, not an S-4-equivalent spectral bank.
+Scene recall, modulation-to-modulation routing, cross-track sends, per-stage audio buses, and a production performance GUI. Stereo file playback/granulation is experimental and unverified on hardware. The resonator bank has eight modes, not an S-4-equivalent spectral bank.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for design principles and next steps.
 

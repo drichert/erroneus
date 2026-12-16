@@ -2,6 +2,9 @@
 // No scsynth boot or sound card is required.
 (
 ~erroneusCompileOnly = true;
+// Keep the smoke test out of the real autosave folder.
+~erroneusAutosaveEnabled = false;
+~erroneusAutosaveDir = Platform.defaultTempDir +/+ "erroneus-gui-smoke-autosave";
 thisProcess.interpreter.executeFile("erroneus-v0.scd");
 ~erroneusModGuiCompileOnly = true;
 thisProcess.interpreter.executeFile("erroneus-mod-gui.scd");
@@ -132,6 +135,19 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusMainValues[0][\grainMix] != 0.8, {
                 Error("Main GUI retained stale state on new session").throw;
             });
+            if(~erroneusSaveProject.isNil or: { ~erroneusLoadProject.isNil }, {
+                Error("Main GUI must load project save/load").throw;
+            });
+            if((~erroneusTrackParams[2][\position] - 0.5).abs > 0.001, {
+                Error("Main GUI slider must record its value for project saves").throw;
+            });
+            ~erroneusProjectPath = "/tmp/My song.erroneus";
+            ~erroneusMainRefreshTitle.value;
+            if(~erroneusMainWindow.name != "Erroneus | Main | My song", {
+                Error("Main window title must name the project: " ++ ~erroneusMainWindow.name).throw;
+            });
+            ~erroneusProjectPath = nil;
+            if(~erroneusRecoverAutosave.isNil or: { ~erroneusAutosaveNow.isNil }, { Error("autosave functions not loaded").throw; });
             "ERRONEUS_MAIN_GUI_SMOKE_OK".postln;
             ~erroneusMainWindow.close;
             // Allow the Qt close event to run the subscription cleanup.

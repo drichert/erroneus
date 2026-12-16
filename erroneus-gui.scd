@@ -42,7 +42,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
     trackIndex = ~erroneusGuiSelectedTrack;
     if(~erroneusTracks.notNil and: { ~erroneusTracks.size > trackIndex }, {
         ~erroneusGuiValues[trackIndex][key] = value;
-        ~erroneusTracks[trackIndex].set(key, value);
+        ~erroneusSetParam.value(trackIndex, key, value);
     });
 };
 
@@ -148,7 +148,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 i = ~erroneusGuiSelectedTrack;
                 ~erroneusGuiValues[i] = ~erroneusGuiMakeDefaults.value(i);
                 ~erroneusGuiValues[i].keysValuesDo({ |key, value|
-                    ~erroneusTracks[i].set(key, value);
+                    ~erroneusSetParam.value(i, key, value);
                 });
                 ~erroneusSetTrackDivision.value(i, 0);
                 ~erroneusGuiRefresh.value;
@@ -165,7 +165,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             silenceButton.action_({
                 4.do({ |i|
                     ~erroneusGuiValues[i][\amp] = 0;
-                    ~erroneusTracks[i].set(\amp, 0);
+                    ~erroneusSetParam.value(i, \amp, 0);
                 });
                 ~erroneusGuiRefresh.value;
             });

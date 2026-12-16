@@ -46,13 +46,13 @@ if(~erroneusModStates.isNil, {
     var track;
     track = ~erroneusModSelectedTrack;
     ~erroneusModStates[track][slot][key] = value;
-    ~erroneusTracks[track].set(~erroneusModControlName.value(slot, key), value);
+    ~erroneusSetParam.value(track, ~erroneusModControlName.value(slot, key), value);
 };
 
 ~erroneusModSendTrack = { |track|
     4.do({ |slot|
         [\wave, \target, \rate, \depth].do({ |key|
-            ~erroneusTracks[track].set(
+            ~erroneusSetParam.value(track,
                 ~erroneusModControlName.value(slot, key),
                 ~erroneusModStates[track][slot][key]
             );
@@ -114,7 +114,7 @@ if(~erroneusModStates.isNil, {
                 t = ~erroneusModSelectedTrack;
                 4.do({ |i|
                     ~erroneusModStates[t][i][\depth] = 0;
-                    ~erroneusTracks[t].set(
+                    ~erroneusSetParam.value(t,
                         ~erroneusModControlName.value(i, \depth), 0
                     );
                 });

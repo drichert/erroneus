@@ -52,6 +52,16 @@ jobs:
             echo "SuperCollider sequence test reported an error"
             exit 1
           fi
+      - name: Test project save and load
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 90s xvfb-run -a sclang -D tests/project.scd 2>&1 | tee /tmp/erroneus-sc-project.log
+          grep -q "ERRONEUS_PROJECT_TEST_OK" /tmp/erroneus-sc-project.log
+          if grep -q "ERROR:" /tmp/erroneus-sc-project.log; then
+            echo "SuperCollider project test reported an error"
+            exit 1
+          fi
       - name: Render step sequence playback offline
         shell: bash
         run: |
