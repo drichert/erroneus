@@ -20,14 +20,18 @@ The design borrows broad behaviors from the Torso S-4 while leaving routing, mod
               |
          stereo reverb
               |
-         output limiter
+       private track bus
               |
-          track out
+     EQ insert slot (module)
+              |
+   output strip: level, limiter, meter, mute
+              |
+           mix bus
 ```
 
-Each of the four tracks is a separate instance of the same SynthDef. The track output limiter follows the smoothed Level control (0–1, default 0.25). Tracks and metronome write to a shared private stereo mix bus; a master Synth at the tail of the group limits the summed output at 0.95 with 4 ms of additional lookahead latency.
+Each of the four tracks is a separate instance of the same SynthDef, writing pre-fader to its own private stereo bus. An EQ insert (see *EQ insert slot*) processes that bus in place, and a per-track output strip (`\erroneusTrackOut`) applies the smoothed Level control (0–1, default 0.25), the track limiter, the meter tap and mute. Tracks and metronome write to a shared private stereo mix bus; a master Synth at the tail of the group limits the summed output at 0.95 with 4 ms of additional lookahead latency.
 
-The track and master SynthDefs report measured stereo peaks at 15 Hz through a shared OSC subscription when mixer panels are visible. Reports identify the source node and are disabled when the last panel closes. Track meters tap the post-fader, post-track-limiter signal before mute. Master meters tap the final limited mix after track mutes.
+The track and master SynthDefs report measured stereo peaks at 15 Hz through a shared OSC subscription when mixer panels are visible. Reports identify the source node and are disabled when the last panel closes. Track meters tap the post-EQ, post-fader, post-track-limiter signal before mute. Master meters tap the final limited mix after track mutes.
 
 ## Emerging design principles
 
@@ -248,6 +252,16 @@ Playback lives in the track SynthDef and is off by default (`seqOn = 0` leaves a
 
 Limits for now: at most 1023 hits per sequence (extra roll hits are dropped); retriggering a still-sounding hit has no crossfade.
 
+## EQ insert slot
+
+Every track has one EQ insert slot between its sound and its output strip. The slot holds one module at a time, chosen per track; **Off** runs no synth, so the track bus passes straight to the strip. A module is a SynthDef that reads the track's stereo bus and writes it back with `ReplaceOut`. It must add no latency, so stems stay aligned across tracks.
+
+Modules live in `erroneus-eq.scd` and register with `~erroneusEqRegister`. That file documents the contract: an id stored in project files, a menu name, a SynthDef factory, and parameter metadata (key, label, allowed steps, default, and optional step names or a readout format), plus a band layout for the panel. The engine (`~erroneusSetEqModule`, `~erroneusSetEqParam`, `~erroneusResetEq`), the project file and the main panel's EQ box work only from that metadata. A new module therefore needs no engine or GUI changes. Each track keeps the settings of every module, so switching modules and back restores them. Parameters are stepped: values snap to the nearest allowed step.
+
+Switching modules frees the old synth and starts the new one in a single bundle, placed directly after the track synth. The change is not crossfaded, so a click is possible. EQ parameters are not modulation destinations yet.
+
+**550 4-band** (`eq550`, the default), inspired by the API 550B. It has four bands with seven switched frequencies each (LF 30–400 Hz, LMF 75 Hz–1 kHz, HMF 800 Hz–12.5 kHz, HF 2.5–20 kHz), gain in steps of 0, ±2, 4, 6, 9 and 12 dB, and a peak/shelf switch on LF and HF. Bandwidth is proportional to gain: Q 0.5 when flat, rising to about 1.9 at ±12 dB. Shelves have a slight bump near the corner. The EQ in/out switch crossfades over 20 ms, and frequency and gain changes glide over 30 ms. It is built from stock biquads (`BPeakEQ`, `BLowShelf`, `BHiShelf`) and is linear: there is no model of the console amplifier's saturation. At 0 dB on every band it is transparent. `tests/eq-render.scd` measures boost, cut, bypass, and peak versus shelf.
+
 ## Project files (v1)
 
 `erroneus-project.scd` saves and loads the whole instrument state as one JSON document (extension `.erroneus`). It stores musical settings only. Synth, bus and buffer IDs are never written. `~erroneusSaveProject` captures live state, `~erroneusProjectNormalize` turns it into a canonical, validated structure, and a small writer emits it with sorted keys, so saving the same state twice gives the same file. Loading goes through the same normalizer: unknown keys are ignored, missing values take their defaults and out-of-range values are clamped to the panel ranges. A file whose `format` is not `"erroneus-project"`, or whose `version` is newer than the reader, is rejected without changing anything.
@@ -263,6 +277,8 @@ tracks[4]
                 ringMix root ringTime drive space evolve
   mods[4]       wave (0-4) target (0-12) rate (Hz) depth (0-1) syncDivision
   mute, grainDivision
+  eq            module (id, e.g. "eq550" | "off"),
+                settings { <module id>: { <param key>: value } } for every module
   playback      mode (free | syncEach | retrigger | stem | syncAll), beats,
                 rate (-2..2), fadeInMs, fadeOutMs, snapToOnsets
   onsets        sensitivity, added[], removed[] (frames),

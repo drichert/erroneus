@@ -1,4 +1,6 @@
-// Exercise the real track and master SynthDefs without an audio device.
+// Exercise the real track, output strip, EQ insert and master SynthDefs
+// without an audio device. Each track writes its own bus (30 + 2i), an EQ
+// insert (flat) processes it in place, and its strip writes the mix (20).
 (
 var rate = 48000, dir = Platform.defaultTempDir;
 var srcPath = dir +/+ "erroneus-gain-src.wav";
@@ -26,6 +28,8 @@ try({
     events = List[
         [0.0, [\d_recv, ~erroneusMakeClockDef.value.asBytes]],
         [0.0, [\d_recv, ~erroneusMakeTrackDef.value.asBytes]],
+        [0.0, [\d_recv, ~erroneusMakeTrackOutDef.value.asBytes]],
+        [0.0, [\d_recv, ~erroneusEqModule.value(\eq550)[\makeDef].value.asBytes]],
         [0.0, [\d_recv, ~erroneusMakeMasterDef.value.asBytes]],
         [0.0, [\b_allocRead, 0, srcPath]],
         [0.0, [\b_alloc, 1, 1024]],
@@ -36,14 +40,19 @@ try({
     ];
     4.do({ |i|
         var args = [
-            \out, 20, \clockPhaseBus, 10, \voice, i,
+            \out, 30 + (2 * i), \clockPhaseBus, 10, \voice, i,
             \sampleBuf, 0, \sampleRightBuf, 0, \loaded, 1,
             \grainMix, 0, \ringMix, 0, \drive, 0, \space, 0,
             \seqTimeBuf, 1, \seqParamBuf, 2
         ];
-        // Track 1 uses the SynthDef default; the other tracks start muted.
-        if(i > 0, { args = args ++ [\amp, 0] });
-        events.add([0.01, [\s_new, \erroneusTrack, 1001 + i, 1, 1] ++ args]);
+        events.add([0.01, [\s_new, \erroneusTrack, 1101 + i, 1, 1] ++ args]);
+        events.add([0.01, [\s_new, \erroneusEq550, 1201 + i, 3, 1101 + i, \bus, 30 + (2 * i)]]);
+    });
+    // Strips, addressed as 1001-1004, follow every track and insert.
+    // Track 1 uses the SynthDef default level; the other tracks start at 0.
+    4.do({ |i|
+        events.add([0.01, [\s_new, \erroneusTrackOut, 1001 + i, 1, 1, \in, 30 + (2 * i), \out, 20, \voice, i]
+            ++ if(i > 0, { [\amp, 0] }, { [] })]);
     });
     events.add([0.01, [\s_new, \erroneusMaster, 1010, 1, 1, \mixBus, 20]]);
     events.add([0.5, [\n_set, 1001, \amp, 1]]);

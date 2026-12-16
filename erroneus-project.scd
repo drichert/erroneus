@@ -200,6 +200,25 @@
     })
 };
 
+// EQ insert: the selected module and the settings of every registered module.
+// An unknown module falls back to the default; unknown modules' settings are
+// dropped; values snap to the module's steps. Files without "eq" load flat.
+~erroneusProjectNormalizeEq = { |raw|
+    var id, settings, saved;
+    id = ~erroneusProjGet.value(raw, \module) !? { |m| m.asString.asSymbol };
+    if(~erroneusEqModule.value(id).isNil, { id = ~erroneusEqDefaultModuleId.value });
+    saved = ~erroneusProjGet.value(raw, \settings);
+    settings = IdentityDictionary.new;
+    ~erroneusEqModuleList.do({ |m|
+        var values = IdentityDictionary.new, mine = ~erroneusProjGet.value(saved, m[\id]);
+        m[\params].do({ |p|
+            values[p[\key]] = ~erroneusEqSnap.value(p, ~erroneusProjNum.value(~erroneusProjGet.value(mine, p[\key]), p[\default]));
+        });
+        settings[m[\id]] = values;
+    });
+    (module: id, settings: settings)
+};
+
 ~erroneusProjectNormalizeTrack = { |raw, track|
     var get, defaults, sample, playback, onsets, mods, params, mode, beats, division;
     get = { |d, k| ~erroneusProjGet.value(d, k) };
@@ -245,6 +264,7 @@
     onsets = get.(raw, \onsets);
     (
         sample: sample,
+        eq: ~erroneusProjectNormalizeEq.value(get.(raw, \eq)),
         mute: ~erroneusProjBool.value(get.(raw, \mute), false),
         grainDivision: if(~erroneusClockDivisions.includes(division), division, 0),
         params: params,
@@ -378,6 +398,7 @@
                     )
                 }),
                 mute: (~erroneusTrackMutes !? { |a| a[t] }) == 1,
+                eq: ~erroneusEqStates !? { |a| a[t] },
                 grainDivision: (~erroneusTrackDivisions !? { |a| a[t] }) ? 0,
                 params: params,
                 mods: 4.collect({ |slot|
@@ -483,6 +504,10 @@
     [~erroneusMainValues, ~erroneusGuiValues].do({ |cache|
         if(cache.notNil, { ~erroneusParamKeys.do({ |k| cache[t][k] = track[\params][k]; }); });
     });
+    track[\eq][\settings].keysValuesDo({ |id, values|
+        values.keysValuesDo({ |key, value| ~erroneusSetEqParam.value(t, key, value, id); });
+    });
+    ~erroneusSetEqModule.value(t, track[\eq][\module]);
     ~erroneusSetTrackMute.value(t, track[\mute].binaryValue);
     ~erroneusSetTrackDivision.value(t, track[\grainDivision]);
     ~erroneusSetSamplePlayback.value(t, ~erroneusProjectModeNames.indexOf(pb[\mode]), pb[\beats]);

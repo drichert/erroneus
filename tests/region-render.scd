@@ -1,6 +1,6 @@
-// Renders the track synth offline (scsynth NRT, no audio device) with playback
+// Renders the track synth and its output strip offline (scsynth NRT, no audio device) with playback
 // regions (#19) and checks what Free, Sync, Retrigger and Sync All (#41) play. 120 BPM: one
-// beat is 0.5 s. The track limiter delays output by 2 x 10 ms lookahead.
+// beat is 0.5 s. The strip's limiter delays output by 2 x 10 ms lookahead.
 (
 var rate = 48000, lat = 0.02, fail = { |m| Error(m).throw };
 var dir, wavPath, render, rms, zc, peak, snd, a, b, hard, soft, joint, body, start, end;
@@ -28,6 +28,7 @@ try({
         score = Score([
             [0.0, [\d_recv, ~erroneusMakeClockDef.value.asBytes]],
             [0.0, [\d_recv, ~erroneusMakeTrackDef.value.asBytes]],
+            [0.0, [\d_recv, ~erroneusMakeTrackOutDef.value.asBytes]],
             [0.0, [\b_allocRead, 0, wavPath]],
             [0.0, [\b_alloc, 1, 1024]],
             [0.0, [\b_alloc, 2, 1024 * 8]],
@@ -37,9 +38,10 @@ try({
             [0.0, [\b_setn, 5, 0, 65] ++ ~erroneusRegionCumulative.value(regions)],
             [0.0, [\g_new, 1]],
             [0.0, [\s_new, \erroneusClock, 1000, 0, 1, \phaseBus, 10, \bpm, 120]],
-            [0.01, [\s_new, \erroneusTrack, 1001, 1, 1, \clockPhaseBus, 10,
+            [0.01, [\s_new, \erroneusTrackOut, 1002, 1, 1, \in, 20, \out, 0, \amp, 0.5]],
+            [0.01, [\s_new, \erroneusTrack, 1001, 2, 1002, \out, 20, \clockPhaseBus, 10,
                 \sampleBuf, 0, \sampleRightBuf, 0, \loaded, 1, \grainMix, 0, \ringMix, 0,
-                \drive, 0, \space, 0, \amp, 0.5, \seqTimeBuf, 1, \seqParamBuf, 2, \bpm, 120,
+                \drive, 0, \space, 0, \seqTimeBuf, 1, \seqParamBuf, 2, \bpm, 120,
                 \regionBuf, 4, \regionCumBuf, 5, \regionCount, regions.size] ++ args],
             [2.0, [\c_set, 0, 0]]
         ]);
