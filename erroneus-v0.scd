@@ -142,7 +142,7 @@
 };
 ~erroneusDefaultParams = { |track|
     var p = IdentityDictionary.new;
-    [0.25, 0.8, 15.0, 0.22, 1.0, 0.35, 0.0, 0.025, 0.35, 110.0, 0.15, 0.0, 0.35, 0.0]
+    [0.25, 0.8, 15.0, 0.22, 1.0, 0.35, 0.0, 0.0, 0.0, 110.0, 0.15, 0.0, 0.0, 0.0]
         .do({ |value, i| p[~erroneusParamKeys[i]] = value; });
     p[\root] = [55.0, 80.0, 135.0, 220.0][track];
     p[\density] = [12.0, 16.0, 10.0, 19.0][track];
@@ -367,9 +367,9 @@
          voice = 0,
          amp = 0.25, mute = 0, grainMix = 0.8, density = 15,
          grainDur = 0.22, pitch = 1, position = 0.35,
-         scanHz = 0, spray = 0.025,
-         ringMix = 0.35, root = 110, ringTime = 0.15,
-         drive = 0, space = 0.35,
+         scanHz = 0, spray = 0,
+         ringMix = 0, root = 110, ringTime = 0.15,
+         drive = 0, space = 0,
          evolve = 0,
          mod1Wave = 0, mod1Target = 0, mod1Rate = 0.12, mod1Depth = 0, mod1SyncDivision = 0,
          mod2Wave = 2, mod2Target = 0, mod2Rate = 0.30, mod2Depth = 0, mod2SyncDivision = 0,
