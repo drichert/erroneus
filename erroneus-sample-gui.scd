@@ -6,6 +6,8 @@
 // lines. The spans between lines are regions: click selects one, ctrl-click
 // toggles, shift-click extends a range. The sensitivity slider re-runs onset
 // picking. Analysis lives in erroneus-waveform.scd, loaded automatically.
+// Selections can be saved as sets; the morph slider moves the selection
+// between the sets chosen for A and B.
 //
 // Loading reads the complete mono/stereo file into the track. An unloaded track
 // is silent. The file buffers are freed only after the Synth switches.
@@ -298,6 +300,50 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             ~erroneusWaveformScrolls[track].lo_(0);
             ~erroneusWaveformScrolls[track].hi_(1);
         });
+        ~erroneusSampleSetsRefresh.value(track, entry);
+    });
+};
+
+// Selection-set controls of one track row. Menus are rebuilt only when the
+// set names change, so a refresh during a slider drag leaves them alone.
+~erroneusSampleNoSets = "(no sets)";
+~erroneusSampleNoSet = "-";
+~erroneusSampleMorphLabel = { |x| (x * 100).round.asInteger.asString ++ "%" };
+
+// Id of the set chosen in a track's Sets menu, or nil.
+~erroneusSampleMenuSet = { |track|
+    var entry, set;
+    entry = ~erroneusWaveformReady.value(track);
+    if(entry.notNil and: { ~erroneusSampleSetMenus.notNil }, {
+        set = (entry[\sets] ? Array.new)[~erroneusSampleSetMenus[track].value];
+        set !? { |s| s[\id] }
+    }, { nil })
+};
+
+~erroneusSampleSetsRefresh = { |track, entry|
+    var sets, names, menu, items;
+    if(~erroneusSampleSetMenus.notNil and: { ~erroneusSampleSetMenus[track].notNil }, {
+        sets = if(entry.notNil, { entry[\sets] ? Array.new }, { Array.new });
+        names = sets.collect(_[\name]);
+        menu = ~erroneusSampleSetMenus[track];
+        items = if(names.isEmpty, { [~erroneusSampleNoSets] }, { names });
+        if(menu.items != items, {
+            var keep = menu.value ? 0;
+            menu.items_(items).value_(keep.clip(0, items.size - 1));
+        });
+        menu.enabled_(names.notEmpty);
+        [\setA, \setB].do({ |key, k|
+            var slot, wanted;
+            slot = ~erroneusSampleSetSlotMenus[track][k];
+            items = [~erroneusSampleNoSet] ++ names;
+            if(slot.items != items, { slot.items_(items); });
+            wanted = if(entry.notNil, { sets.detectIndex({ |s| s[\id] == entry[key] }) !? { |i| i + 1 } }, { nil }) ? 0;
+            if(slot.value != wanted, { slot.value_(wanted); });
+            slot.enabled_(entry.notNil);
+        });
+        ~erroneusSampleMorphSliders[track].enabled_(entry.notNil)
+            .value_(if(entry.notNil, { entry[\morph] ? 0 }, { 0 }));
+        ~erroneusSampleMorphLabels[track].string_(~erroneusSampleMorphLabel.value(~erroneusSampleMorphSliders[track].value));
     });
 };
 
@@ -360,10 +406,10 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
         }, {
             window = Window(
                 "Erroneus | Samples",
-                Rect(20, 20, 960, 892)
+                Rect(20, 20, 960, 982)
             );
             ~erroneusSampleWindow = window;
-            heading = StaticText(window, Rect(18, 12, 600, 27));
+            heading = StaticText(window, Rect(18, 12, 200, 27));
             heading.string_("ERRONEUS  |  SAMPLES");
             heading.font_(Font.default.boldVariant);
 
@@ -381,11 +427,15 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             ~erroneusWaveformViews = Array.newClear(4);
             ~erroneusWaveformSliders = Array.newClear(4);
             ~erroneusWaveformScrolls = Array.newClear(4);
+            ~erroneusSampleSetMenus = Array.newClear(4);
+            ~erroneusSampleSetSlotMenus = Array.newClear(4);
+            ~erroneusSampleMorphSliders = Array.newClear(4);
+            ~erroneusSampleMorphLabels = Array.newClear(4);
             makeRow = { |index|
                 var y, trackLabel, loadButton, sampleButton;
                 var unloadButton, statusLabel, playbackMenu, beatMenu;
 
-                y = 54 + (index * 172);
+                y = 54 + (index * 202);
                 trackLabel = StaticText(window, Rect(18, y, 70, 24));
                 trackLabel.string_("Track " ++ (index + 1));
 
@@ -555,7 +605,57 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                             ~erroneusSetEdgeFade.value(index, ms[0], ms[1]);
                         });
                 });
-                ~erroneusWaveformViews[index] = UserView(window, Rect(18, y + 94, 924, 56))
+                // Selection sets: save the selection, recall it, and morph
+                // between the sets chosen for A and B.
+                StaticText(window, Rect(92, y + 94, 34, 25)).string_("Sets");
+                ~erroneusSampleSetMenus[index] = PopUpMenu(window, Rect(128, y + 94, 110, 25))
+                    .items_([~erroneusSampleNoSets])
+                    .toolTip_("Saved selection sets; choosing one recalls it")
+                    .action_({ ~erroneusRecallSelectionSet.value(index, ~erroneusSampleMenuSet.value(index)); });
+                [["Recall", 242, 52, "Select the regions of the chosen set", {
+                    ~erroneusRecallSelectionSet.value(index, ~erroneusSampleMenuSet.value(index));
+                }], ["Save", 298, 46, "Save the current selection as a new set", {
+                    var id = ~erroneusSaveSelectionSet.value(index), entry;
+                    entry = ~erroneusWaveformReady.value(index);
+                    if(id.isNil and: { entry.notNil }, {
+                        ("Track " ++ (index + 1) ++ " already has " ++ ~erroneusWaveformSetMax ++ " sets; delete one first.").warn;
+                    });
+                    if(id.notNil and: { entry.notNil }, {
+                        ~erroneusSampleSetMenus[index].items_(entry[\sets].collect(_[\name]))
+                            .value_(entry[\sets].size - 1);
+                    });
+                }], ["Update", 348, 56, "Replace the chosen set's regions with the current selection", {
+                    ~erroneusUpdateSelectionSet.value(index, ~erroneusSampleMenuSet.value(index));
+                }], ["Delete", 408, 52, "Delete the chosen set", {
+                    ~erroneusDeleteSelectionSet.value(index, ~erroneusSampleMenuSet.value(index));
+                }]].do({ |spec|
+                    Button(window, Rect(spec[1], y + 94, spec[2], 25))
+                        .states_([[spec[0]]])
+                        .toolTip_(spec[3])
+                        .action_(spec[4]);
+                });
+                ~erroneusSampleSetSlotMenus[index] = [[\a, "A", 472], [\b, "B", 594]].collect({ |spec|
+                    StaticText(window, Rect(spec[2], y + 94, 14, 25)).string_(spec[1]);
+                    PopUpMenu(window, Rect(spec[2] + 14, y + 94, 100, 25))
+                        .items_([~erroneusSampleNoSet])
+                        .toolTip_("Set at the " ++ spec[1] ++ " end of the morph slider")
+                        .action_({ |menu|
+                            var entry = ~erroneusWaveformReady.value(index);
+                            if(entry.notNil, {
+                                ~erroneusSetSelectionSlot.value(index, spec[0],
+                                    if(menu.value > 0, { entry[\sets][menu.value - 1] !? { |s| s[\id] } }, { nil }));
+                            });
+                        })
+                });
+                ~erroneusSampleMorphLabels[index] = StaticText(window, Rect(892, y + 94, 50, 25))
+                    .string_(~erroneusSampleMorphLabel.value(0)).font_(Font.default.copy.size_(11));
+                ~erroneusSampleMorphSliders[index] = Slider(window, Rect(716, y + 97, 172, 18))
+                    .toolTip_("Morph the selection from set A (left) to set B (right)")
+                    .action_({ |slider|
+                        ~erroneusSampleMorphLabels[index].string_(~erroneusSampleMorphLabel.value(slider.value));
+                        ~erroneusSetSelectionMorph.value(index, slider.value);
+                    });
+                ~erroneusWaveformViews[index] = UserView(window, Rect(18, y + 124, 924, 56))
                     .drawFunc_({ |view| ~erroneusWaveformDraw.value(index, view); })
                     .mouseDownAction_({ |view, x, y, mods, button|
                         if((button == 1) or: { (mods & QKeyModifiers.alt) != 0 }, {
@@ -578,7 +678,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                     });
 
                 // Scrollbar: drag the bar to scroll, its ends to zoom.
-                ~erroneusWaveformScrolls[index] = RangeSlider(window, Rect(18, y + 152, 924, 12))
+                ~erroneusWaveformScrolls[index] = RangeSlider(window, Rect(18, y + 182, 924, 12))
                     .enabled_(false)
                     .action_({ |bar|
                         var entry = ~erroneusWaveformReady.value(index);
@@ -593,17 +693,17 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             4.do({ |index| makeRow.value(index); });
             ~erroneusSampleLabels = labels;
 
-            ~erroneusSampleClickButton = Button(window, Rect(18, 746, 120, 28))
+            ~erroneusSampleClickButton = Button(window, Rect(230, 12, 100, 27))
                 .states_([["Click off"], ["Click on"]])
                 .value_(((~erroneusMetronomeLevel ? 0) > 0).binaryValue)
                 .action_({ |button| ~erroneusSetMetronome.value(button.value * 0.07); });
-            Button(window, Rect(150, 746, 120, 28))
+            Button(window, Rect(336, 12, 100, 27))
                 .states_([["Reset clock"]])
                 .action_({ ~erroneusResetClock.value; });
-            Button(window, Rect(282, 746, 180, 28))
+            Button(window, Rect(442, 12, 160, 27))
                 .states_([["Launch loaded stems"]])
                 .action_({ ~erroneusLaunchStems.value; });
-            note = StaticText(window, Rect(18, 782, 924, 104));
+            note = StaticText(window, Rect(18, 862, 924, 116));
             note.string_(
                 "Load complete WAV/AIFF files (mono/stereo); no silent truncation.\n"
                 ++ "Stem: native pitch, full-file loop, shared downbeat/reset and transport pause.\n"
@@ -611,6 +711,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 ++ "Launch loaded stems aligns every loaded track. "
                 ++ "Sample memory budget: " ++ ~erroneusSampleMemoryBudgetMiB.asString ++ " MiB.\n"
                 ++ "Waveform: click selects, ctrl-click toggles, shift-click extends. Wheel zooms, shift-wheel or right-drag pans.\n"
+                ++ "Sets: Save stores the selection as a set. Pick sets for A and B; the slider morphs the selection from A to B (regions in both stay).\n"
                 ++ "Edit markers: click adds a marker (drag to place), drag a marker to move it, ctrl-click removes it, shift-click (or Resync moved) returns a dragged marker to its transient. Manual edits survive changing Onset sens."
             );
 
@@ -634,6 +735,10 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 ~erroneusWaveformViews = nil;
                 ~erroneusWaveformSliders = nil;
                 ~erroneusWaveformScrolls = nil;
+                ~erroneusSampleSetMenus = nil;
+                ~erroneusSampleSetSlotMenus = nil;
+                ~erroneusSampleMorphSliders = nil;
+                ~erroneusSampleMorphLabels = nil;
             });
             ~erroneusSampleRefresh.value;
             window.front;

@@ -184,7 +184,14 @@ thisProcess.interpreter.executeFile("erroneus-project.scd");
         ~erroneusWaveformRemoveMarker.value(entry, entry[\detected][2]);
         ~erroneusWaveformSelect.value(entry, 1);
         ~erroneusWaveformSelect.value(entry, 3, \toggle);
-        before = (onsets: entry[\onsets].copy, selected: entry[\selected].copy, moves: entry[\moves].collect(_.copy));
+        ~erroneusWaveformSetSave.value(entry);
+        ~erroneusWaveformSelect.value(entry, 2);
+        ~erroneusWaveformSetSave.value(entry, "Fills");
+        ~erroneusWaveformSetSlot.value(entry, \a, 0);
+        ~erroneusWaveformSetSlot.value(entry, \b, 1);
+        ~erroneusWaveformSetMorph.value(entry, 0.25);
+        before = (sets: entry[\sets].collect({ |s| [s[\name], s[\spans]] }),
+            onsets: entry[\onsets].copy, selected: entry[\selected].copy, moves: entry[\moves].collect(_.copy));
 
         seq = ~erroneusSeqFor.value(0);
         ~erroneusSeqSync.value(seq, ~erroneusWaveformSelectedSpans.value(0));
@@ -206,6 +213,16 @@ thisProcess.interpreter.executeFile("erroneus-project.scd");
         if(raw["tracks"][0]["playback"]["mode"] != "syncAll", { fail.("modes are stored by name") });
         if(raw["tracks"][1]["sample"].notNil or: { raw["tracks"][1]["sequence"].notNil }, { fail.("an empty track stores no sample state") });
         if(text.contains("bufnum") or: { text.contains("nodeID") }, { fail.("runtime IDs must not be saved") });
+        if(raw["tracks"][0]["selectionSets"]["sets"].collect(_["name"]) != ["Set 1", "Fills"]
+            or: { raw["tracks"][0]["selectionSets"]["a"] != "0" } or: { raw["tracks"][0]["selectionSets"]["b"] != "1" }, {
+            fail.("selection sets not saved: " ++ raw["tracks"][0]["selectionSets"]) });
+        if(raw["tracks"][1]["selectionSets"].notNil, { fail.("an empty track stores no selection sets") });
+        track = ~erroneusProjectDecode.value(
+            "{\"format\": \"erroneus-project\", \"version\": 1, \"tracks\": [{\"sample\": {\"path\": \"x.wav\"},"
+            ++ " \"selectionSets\": {\"sets\": [{\"spans\": [[5, 2], [0, 10]]}], \"a\": 3, \"b\": 0, \"morph\": 7}}]}"
+        )[\tracks][0][\selectionSets];
+        if(track[\sets] != [(name: "Set 1", spans: [[0, 10]])] or: { track[\a].notNil } or: { track[\b] != 0 } or: { track[\morph] != 1 }, {
+            fail.("selection sets must validate: " ++ track) });
 
         // ---- Restore onto a fresh analysis of the same file ----
         ~erroneusWaveformAnalyze.value(samplePath, nil, { |freshEntry|
@@ -238,6 +255,7 @@ thisProcess.interpreter.executeFile("erroneus-project.scd");
                 ~erroneusWaveformRecompute.value(entry);
                 entry[\added] = []; entry[\removed] = []; entry[\moves] = [];
                 ~erroneusSequences[0] = nil;
+                entry[\sets] = []; entry[\setA] = nil; entry[\setB] = nil; entry[\morph] = 0;
 
                 ~erroneusLoadProject.value(projectPath, { |warnings|
                     try({
@@ -260,6 +278,9 @@ thisProcess.interpreter.executeFile("erroneus-project.scd");
                         if(~erroneusWaveforms[0] !== entry, { fail.("a kept sample must keep its analysis") });
                         if(entry[\sensitivity] != 0.7 or: { entry[\onsets] != before[\onsets] } or: { entry[\selected] != before[\selected] }, {
                             fail.("onsets/selection not restored") });
+                        if(entry[\sets].collect({ |s| [s[\name], s[\spans]] }) != before[\sets]
+                            or: { entry[\setA] != entry[\sets][0][\id] } or: { entry[\setB] != entry[\sets][1][\id] }
+                            or: { entry[\morph] != 0.25 }, { fail.("selection sets not restored") });
                         restored = ~erroneusSequences[0];
                         if(restored.isNil or: { seqShape.value(restored) != before[\seq] }, { fail.("sequence not restored") });
                         if(restored[\undo].size != 0, { fail.("a loaded sequence starts with no undo history") });
