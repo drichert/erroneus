@@ -504,6 +504,10 @@
                         current[track][\key] == key
                     }, {
                         finished.keysValuesDo({ |k, v| current[track][k] = v; });
+                        // Snap needs the new file's onsets.
+                        if(~erroneusApplySnap.notNil and: { ~erroneusMainValues.notNil }, {
+                            ~erroneusApplySnap.value(track);
+                        });
                         ~erroneusWaveformChanged.value(track);
                     });
                 });

@@ -454,7 +454,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 ~erroneusSampleSnapButtons[index] = Button(window, Rect(536, y + 34, 64, 25))
                     .states_([["Snap off"], ["Snap on"]])
                     .value_(if(~erroneusSnapOnsets.notNil, { ~erroneusSnapOnsets[index].binaryValue }, 0))
-                    .toolTip_("Snap Position and playback start to the nearest onset")
+                    .toolTip_("Snap Position, Position drift and playback start to onsets")
                     .action_({ |button|
                         if(~erroneusSnapOnsets.isNil, { ~erroneusSnapOnsets = Array.fill(4, false); });
                         ~erroneusSnapOnsets[index] = button.value == 1;

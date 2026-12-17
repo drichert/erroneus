@@ -372,6 +372,15 @@
     });
 };
 
+// Onset table for drift snap: [0] ++ onsets as buffer fractions, ascending,
+// padded with 2 so IndexInBetween never sees a smaller value past the end.
+~erroneusOnsetMax = 1024;
+~erroneusOnsetTable = { |onsetFrames, frames|
+    var fractions;
+    fractions = ([0] ++ onsetFrames.collect({ |f| f / frames.max(1) })).keep(~erroneusOnsetMax);
+    [fractions, fractions ++ Array.fill(~erroneusOnsetMax - fractions.size, 2)]
+};
+
 // rate: signed direct playback rate, -2..2 (negative = reverse). Sync mode
 // uses only the sign: it always fills the loop with the region.
 ~erroneusSetDirectRate = { |track, rate = 1|
@@ -551,7 +560,8 @@
          mod3Wave = 3, mod3Target = 0, mod3Rate = 0.60, mod3Depth = 0, mod3SyncDivision = 0,
          mod4Wave = 4, mod4Target = 0, mod4Rate = 1.00, mod4Depth = 0, mod4SyncDivision = 0,
          seqOn = 0, seqTimeBuf = 0, seqParamBuf = 0, seqBeats = 4, bpm = 120, playheadEnabled = 0,
-         regionBuf = 0, regionCumBuf = 0, regionCount = 0, directRate = 1, fadeInMs = 2, fadeOutMs = 2|
+         regionBuf = 0, regionCumBuf = 0, regionCount = 0, directRate = 1, fadeInMs = 2, fadeOutMs = 2,
+         onsetBuf = 0, onsetCount = 0, driftSnap = 0|
 
         var material, sampleDirect;
         var sampleGrains, stemFrame, readFrame;
@@ -560,7 +570,7 @@
         var grainTrigger, freeGrainTrigger, beatPhase, barPhase, gridPhase, gridTrigger;
         var clockSignals, clockReset, clockGate;
         var granular, sound, ring, colored;
-        var outputSignal, drift;
+        var outputSignal, drift, driftPos, onsetIdx, onsetLo, onsetHi, onsetLoPos, onsetHiPos, snappedPos;
         var waveSignal, modFor, m1, m2, m3, m4;
         var effectivePosition, effectiveScan, effectiveSpray, effectiveDensity;
         var effectiveDuration, effectivePitch, effectiveGrainMix;
@@ -839,7 +849,17 @@
         // Scan and drift offset the absolute buffer position.
         phase = Phasor.kr(0, effectiveScan / ControlRate.ir, 0, 1);
         drift = LFNoise1.kr(0.2 + (evolve * 2)).range(effectiveSpray.neg, effectiveSpray);
-        readPos = (phase + effectivePosition + drift).wrap(0.002, 0.998);
+        // With onset snap on, the drifted position lands on the nearest onset.
+        // onsetBuf holds onsetCount ascending fractions, padded above 1.
+        driftPos = (effectivePosition + drift).wrap(0, 1);
+        onsetIdx = IndexInBetween.kr(onsetBuf, driftPos).clip(0, (onsetCount - 1).max(0));
+        onsetLo = onsetIdx.floor;
+        onsetHi = (onsetLo + 1).min((onsetCount - 1).max(0));
+        onsetLoPos = BufRd.kr(1, onsetBuf, onsetLo, 0, 1);
+        onsetHiPos = BufRd.kr(1, onsetBuf, onsetHi, 0, 1);
+        snappedPos = Select.kr((onsetHiPos - driftPos).abs < (driftPos - onsetLoPos).abs, [onsetLoPos, onsetHiPos]);
+        driftPos = Select.kr((driftSnap > 0.5) * (onsetCount > 0.5), [driftPos, snappedPos.max(0.002)]);
+        readPos = (phase + driftPos).wrap(0.002, 0.998);
         // A sequence hit scans the file from its region start, at its own rate.
         readPos = Select.kr(seqActive, [
             readPos,
@@ -1036,7 +1056,7 @@
         ~erroneusSampleStatus[track] = "No sample loaded";
         // Restore valid buffer IDs before any asynchronous release.
         ~erroneusTracks[track].set(
-            \loaded, 0, \regionCount, 0,
+            \loaded, 0, \regionCount, 0, \onsetCount, 0,
             \sampleBuf, ~erroneusIdleBuffers[track].bufnum,
             \sampleRightBuf, ~erroneusIdleBuffers[track].bufnum
         );
@@ -1081,7 +1101,8 @@
             \loaded, 1,
             // Old regions describe the previous file; the selection is cleared
             // when the new file's analysis replaces the old one.
-            \regionCount, 0
+            \regionCount, 0,
+            \onsetCount, 0
         );
         ~erroneusSampleNotify.value;
         ~erroneusSampleFreeLater.value(old, oldRight, oldBytes, session);
@@ -1287,6 +1308,10 @@
         ~erroneusRegionCumBuffers.do(_.free);
         ~erroneusRegionCumBuffers = nil;
     });
+    if(~erroneusOnsetBuffers.notNil, {
+        ~erroneusOnsetBuffers.do(_.free);
+        ~erroneusOnsetBuffers = nil;
+    });
     ~erroneusRegionCounts = nil;
     ~erroneusDirectRates = nil;
     ~erroneusEdgeFades = nil;
@@ -1365,6 +1390,7 @@
             });
             ~erroneusRegionBuffers = Array.fill(4, { Buffer.alloc(s, ~erroneusRegionMax * 2, 1) });
             ~erroneusRegionCumBuffers = Array.fill(4, { Buffer.alloc(s, ~erroneusRegionMax + 1, 1) });
+            ~erroneusOnsetBuffers = Array.fill(4, { Buffer.alloc(s, ~erroneusOnsetMax, 1) });
             s.sync;
 
             // A new session starts every track from its defaults.
@@ -1392,7 +1418,8 @@
                     \seqTimeBuf, ~erroneusSeqIdleBuffers[i][0].bufnum,
                     \seqParamBuf, ~erroneusSeqIdleBuffers[i][1].bufnum,
                     \regionBuf, ~erroneusRegionBuffers[i].bufnum,
-                    \regionCumBuf, ~erroneusRegionCumBuffers[i].bufnum
+                    \regionCumBuf, ~erroneusRegionCumBuffers[i].bufnum,
+                    \onsetBuf, ~erroneusOnsetBuffers[i].bufnum
                 ] ++ ~erroneusTrackParams[i].asKeyValuePairs)
             });
             // Strips after every track; each track's inserts go right after it.
