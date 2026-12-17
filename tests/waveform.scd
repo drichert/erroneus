@@ -126,6 +126,68 @@ thisProcess.interpreter.executeFile("erroneus-waveform.scd");
         entry[\sensitivity] = 1.0;
         ~erroneusWaveformRecompute.value(entry);
         if(entry[\selected].size != 0, { Error("Recompute must clear selection").throw; });
+        // Selection sets and the A/B morph, on ten equal regions.
+        probe = (status: \ready, frames: 1000, onsets: (1..9) * 100, detected: (1..9) * 100, selected: Array.new);
+        ~erroneusWaveformSetsInit.value(probe);
+        probe[\selected] = [0, 1, 2, 3];
+        ~erroneusWaveformSetSave.value(probe);
+        probe[\selected] = [2, 3, 6, 7, 8, 9];
+        ~erroneusWaveformSetSave.value(probe);
+        if(probe[\sets].collect(_[\name]) != ["Set 1", "Set 2"], { Error("Sets get numbered names").throw; });
+        if(probe[\sets][0][\spans] != [[0, 100], [100, 200], [200, 300], [300, 400]], { Error("Sets store spans").throw; });
+        if(~erroneusWaveformSetRecall.value(probe, 0).not or: { probe[\selected] != [0, 1, 2, 3] }, {
+            Error("Recall must select the set's regions").throw;
+        });
+        if(~erroneusWaveformSetMorph.value(probe, 0.7), { Error("Morph without A or B must not change the selection").throw; });
+        ~erroneusWaveformSetSlot.value(probe, \a, 0);
+        ~erroneusWaveformSetSlot.value(probe, \b, 1);
+        if(probe[\selected].any({ |r| (6..9).includes(r) }).not, { Error("Slot change must re-apply the morph").throw; });
+        ~erroneusWaveformSetMorph.value(probe, 0);
+        if(probe[\selected] != [0, 1, 2, 3], { Error("Morph 0 must be set A").throw; });
+        ~erroneusWaveformSetMorph.value(probe, 1);
+        if(probe[\selected] != [2, 3, 6, 7, 8, 9], { Error("Morph 1 must be set B").throw; });
+        cols = (0, 0.05 .. 1).collect({ |x|
+            ~erroneusWaveformSetMorph.value(probe, x);
+            probe[\selected].copy
+        });
+        cols.do({ |sel, i|
+            if(sel.includes(2).not or: { sel.includes(3).not }, { Error("Regions in both sets must stay selected").throw; });
+            if(i > 0, {
+                // Each step only drops A-only regions and adds B-only ones.
+                if((cols[i - 1].select({ |r| [0, 1].includes(r) }).includesAll(sel.select({ |r| [0, 1].includes(r) }))).not
+                    or: { sel.includesAll(cols[i - 1].select({ |r| [6, 7, 8, 9].includes(r) })).not }, {
+                    Error("Morph must move monotonically from A to B").throw;
+                });
+            });
+        });
+        ~erroneusWaveformSetMorph.value(probe, 0.5);
+        if(probe[\selected].select({ |r| [0, 1].includes(r) }).size != 1
+            or: { probe[\selected].select({ |r| (6..9).includes(r) }).size != 2 }, {
+            Error("Morph 0.5 must hold half of each set's own regions: " ++ probe[\selected]).throw;
+        });
+        cols = probe[\selected].copy;
+        ~erroneusWaveformSetMorph.value(probe, 0.9);
+        ~erroneusWaveformSetMorph.value(probe, 0.5);
+        if(probe[\selected] != cols, { Error("A morph position must always give the same selection").throw; });
+        // Sets survive onset edits: a split region is still covered.
+        ~erroneusWaveformAddMarker.value(probe, 50);
+        if(~erroneusWaveformSetIndices.value(probe, 0) != [0, 1, 2, 3, 4], {
+            Error("A set must cover both halves of a split region: " ++ ~erroneusWaveformSetIndices.value(probe, 0)).throw;
+        });
+        ~erroneusWaveformRemoveMarker.value(probe, 50);
+        // Updating and deleting; a deleted set leaves its slot.
+        probe[\selected] = [5];
+        ~erroneusWaveformSetUpdate.value(probe, 1);
+        if(probe[\sets][1][\spans] != [[500, 600]], { Error("Update must store the current selection").throw; });
+        ~erroneusWaveformSetDelete.value(probe, 0);
+        if(probe[\setA].notNil or: { probe[\sets].size != 1 }, { Error("Delete must empty a slot holding the set").throw; });
+        ~erroneusWaveformSetSave.value(probe);
+        if(probe[\sets].last[\name] != "Set 1", { Error("New sets reuse the lowest free name").throw; });
+        // An empty slot morphs toward no selection.
+        ~erroneusWaveformSetMorph.value(probe, 0);
+        if(probe[\selected] != [], { Error("An empty A slot is an empty set").throw; });
+        ~erroneusWaveformSetMax.do({ ~erroneusWaveformSetSave.value(probe); });
+        if(probe[\sets].size != ~erroneusWaveformSetMax, { Error("Sets must stop at the maximum").throw; });
         "ERRONEUS_WAVEFORM_TEST_OK".postln;
     }, { |error|
         error.reportError;

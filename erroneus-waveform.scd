@@ -22,6 +22,8 @@
 //   added, removed  Manual edits as sorted frame arrays; they survive
 //               re-detection, so changing sensitivity never loses them
 //   selected    Array of selected region indices (ascending)
+//   sets        saved selection sets (id, name, spans); setA, setB: the ids
+//               in the morph slots (or nil); morph 0..1; nextSetId
 //
 // Regions are the spans between consecutive boundaries, where boundaries are
 // [0] ++ onsets ++ [frames]. Region i spans boundaries[i] .. boundaries[i+1].
@@ -243,6 +245,182 @@
     entry
 };
 
+// --- Selection sets and A/B morph ---
+// A track can save selections as named sets (entry[\sets]: Events with id,
+// name and spans). Spans, not region indices, so a set survives onset edits:
+// a region belongs to a set when its midpoint lies inside one of the set's
+// spans. Two slots, entry[\setA] and entry[\setB], each hold a set id or nil
+// (nil counts as an empty set). entry[\morph] (0..1) moves the selection from
+// A to B: regions in both stay selected, regions only in A drop out and
+// regions only in B come in, each in a fixed shuffled order, so the selection
+// thins and fills evenly across the file and a fader position always gives the
+// same selection. Sets describe one file and go when the sample is replaced.
+~erroneusWaveformSetMax = 16;
+~erroneusWaveformMorphSeed = 1729;
+
+~erroneusWaveformSetsInit = { |entry|
+    if(entry[\sets].isNil, { entry[\sets] = Array.new; });
+    if(entry[\nextSetId].isNil, { entry[\nextSetId] = 0; });
+    if(entry[\morph].isNil, { entry[\morph] = 0; });
+    entry
+};
+
+~erroneusWaveformSetFind = { |entry, id|
+    if(id.isNil, { nil }, { (entry[\sets] ? Array.new).detect({ |s| s[\id] == id }) })
+};
+
+// Region indices a list of spans covers in the current onset layout.
+~erroneusWaveformSpansIndices = { |entry, spans|
+    var b;
+    b = ~erroneusWaveformBoundaries.value(entry);
+    (0 .. (b.size - 2)).select({ |i|
+        var mid = (b[i] + b[i + 1]) / 2;
+        spans.any({ |s| (mid >= s[0]) and: { mid < s[1] } })
+    })
+};
+
+~erroneusWaveformSetIndices = { |entry, id|
+    var set = ~erroneusWaveformSetFind.value(entry, id);
+    if(set.isNil, { Array.new }, { ~erroneusWaveformSpansIndices.value(entry, set[\spans]) })
+};
+
+// Save the current selection as a new set. Returns its id, or nil when the
+// track already holds the maximum number of sets.
+~erroneusWaveformSetSave = { |entry, name|
+    var id;
+    ~erroneusWaveformSetsInit.value(entry);
+    if(entry[\sets].size >= ~erroneusWaveformSetMax, { nil }, {
+        id = entry[\nextSetId];
+        entry[\nextSetId] = id + 1;
+        entry[\sets] = entry[\sets] ++ [(
+            id: id,
+            name: name ?? {
+                // The lowest "Set N" not taken, so names stay short and unique.
+                var n = 1;
+                while({ entry[\sets].any({ |s| s[\name] == ("Set " ++ n) }) }, { n = n + 1; });
+                "Set " ++ n
+            },
+            spans: entry[\selected].collect({ |i| ~erroneusWaveformRegion.value(entry, i) })
+        )];
+        id
+    })
+};
+
+// Replace a set's regions with the current selection.
+~erroneusWaveformSetUpdate = { |entry, id|
+    var set = ~erroneusWaveformSetFind.value(entry, id);
+    if(set.notNil, {
+        set[\spans] = entry[\selected].collect({ |i| ~erroneusWaveformRegion.value(entry, i) });
+    });
+    set.notNil
+};
+
+~erroneusWaveformSetDelete = { |entry, id|
+    ~erroneusWaveformSetsInit.value(entry);
+    entry[\sets] = entry[\sets].reject({ |s| s[\id] == id });
+    if(entry[\setA] == id, { entry[\setA] = nil; });
+    if(entry[\setB] == id, { entry[\setB] = nil; });
+    entry
+};
+
+// Make a set the selection. Returns true when the selection changed.
+~erroneusWaveformSetRecall = { |entry, id|
+    var sel, changed;
+    if(~erroneusWaveformSetFind.value(entry, id).isNil, { false }, {
+        sel = ~erroneusWaveformSetIndices.value(entry, id);
+        changed = sel != entry[\selected];
+        entry[\selected] = sel;
+        entry[\anchor] = nil;
+        changed
+    })
+};
+
+// The selection at morph position x (0 = a, 1 = b), from two index arrays.
+~erroneusWaveformMorphIndices = { |a, b, x|
+    var onlyA, onlyB, order, drop, add;
+    onlyA = a.reject({ |i| b.includes(i) });
+    onlyB = b.reject({ |i| a.includes(i) });
+    order = { |list|
+        var saved, out;
+        saved = thisThread.randData;
+        thisThread.randSeed = ~erroneusWaveformMorphSeed;
+        out = list.scramble;
+        thisThread.randData = saved;
+        out
+    };
+    x = x.clip(0, 1);
+    drop = order.value(onlyA).keep((x * onlyA.size).round.asInteger);
+    add = order.value(onlyB).keep((x * onlyB.size).round.asInteger);
+    (a.reject({ |i| drop.includes(i) }) ++ add).asSet.asArray.sort
+};
+
+// Set the morph position and, when slot A or B holds a set, select what the
+// position gives. Returns true when the selection changed.
+~erroneusWaveformSetMorph = { |entry, x|
+    var sel, changed;
+    ~erroneusWaveformSetsInit.value(entry);
+    entry[\morph] = x.clip(0, 1);
+    if(entry[\setA].isNil and: { entry[\setB].isNil }, { false }, {
+        sel = ~erroneusWaveformMorphIndices.value(
+            ~erroneusWaveformSetIndices.value(entry, entry[\setA]),
+            ~erroneusWaveformSetIndices.value(entry, entry[\setB]),
+            entry[\morph]
+        );
+        changed = sel != entry[\selected];
+        entry[\selected] = sel;
+        if(changed, { entry[\anchor] = nil; });
+        changed
+    })
+};
+
+// Put a set (id, or nil for none) in slot \a or \b, then re-apply the morph.
+// Returns true when the selection changed.
+~erroneusWaveformSetSlot = { |entry, slot, id|
+    ~erroneusWaveformSetsInit.value(entry);
+    if(id.notNil and: { ~erroneusWaveformSetFind.value(entry, id).isNil }, { id = nil; });
+    entry[if(slot == \b, \setB, \setA)] = id;
+    ~erroneusWaveformSetMorph.value(entry, entry[\morph])
+};
+
+// Track-level entry points for panels and controllers (MIDI faders later).
+// Each applies the change, then lets direct playback and the sequencer follow
+// a changed selection and redraws.
+~erroneusSelectionSetApply = { |track, func|
+    var entry, changed;
+    entry = if(~erroneusWaveforms.notNil, { ~erroneusWaveforms[track] }, { nil });
+    if(entry.notNil and: { entry[\status] == \ready }, {
+        ~erroneusWaveformSetsInit.value(entry);
+        changed = func.value(entry);
+        if(changed == true and: { ~erroneusSeqFollow.notNil }, { ~erroneusSeqFollow.value(track); });
+        ~erroneusWaveformChanged.value(track);
+        changed
+    }, { nil })
+};
+~erroneusSetSelectionMorph = { |track, x|
+    ~erroneusSelectionSetApply.value(track, { |e| ~erroneusWaveformSetMorph.value(e, x) })
+};
+~erroneusSetSelectionSlot = { |track, slot, id|
+    ~erroneusSelectionSetApply.value(track, { |e| ~erroneusWaveformSetSlot.value(e, slot, id) })
+};
+~erroneusSaveSelectionSet = { |track|
+    var id;
+    ~erroneusSelectionSetApply.value(track, { |e| id = ~erroneusWaveformSetSave.value(e); false });
+    id
+};
+~erroneusUpdateSelectionSet = { |track, id|
+    ~erroneusSelectionSetApply.value(track, { |e|
+        ~erroneusWaveformSetUpdate.value(e, id);
+        // A set in use re-applies, so the morph reflects its new regions.
+        if((e[\setA] == id) or: { e[\setB] == id }, { ~erroneusWaveformSetMorph.value(e, e[\morph]) }, { false })
+    })
+};
+~erroneusDeleteSelectionSet = { |track, id|
+    ~erroneusSelectionSetApply.value(track, { |e| ~erroneusWaveformSetDelete.value(e, id); false })
+};
+~erroneusRecallSelectionSet = { |track, id|
+    ~erroneusSelectionSetApply.value(track, { |e| ~erroneusWaveformSetRecall.value(e, id) })
+};
+
 // Selected spans as [startFrame, endFrame] pairs, ready for playback code.
 ~erroneusWaveformSelectedSpans = { |track|
     var entry;
@@ -399,7 +577,8 @@
 ~erroneusWaveformAnalyze = { |path, bins, done|
     var entry;
     entry = (status: \analyzing, sensitivity: 0.5, selected: Array.new, onsets: Array.new,
-        detected: Array.new, added: Array.new, removed: Array.new, moves: Array.new, path: path.asString);
+        detected: Array.new, added: Array.new, removed: Array.new, moves: Array.new, path: path.asString,
+        sets: Array.new, nextSetId: 0, morph: 0);
     Routine({
         var file, frames, channels, hop, chunk, novelty, pos, data, base;
         var prevLog, hopCount, mins, maxs, peak;

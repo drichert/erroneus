@@ -360,6 +360,32 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusWaveforms[0][\selected] != [0], { Error("Plain click must replace selection").throw; });
             ~erroneusWaveformSelectAll.value(~erroneusWaveforms[0]);
             if(~erroneusWaveforms[0][\selected].size != 4, { Error("Select all failed").throw; });
+            // Selection sets: save two, put them in A and B, morph with the slider.
+            ~erroneusWaveformMouse.value(0, ~erroneusWaveformViews[0], 100, 0);
+            ~erroneusRegionPushed = List.new;
+            ~erroneusRegionPushSaved = ~erroneusRegionPush;
+            ~erroneusRegionPush = { |t| ~erroneusRegionPushed.add(t) };
+            ~erroneusSaveSelectionSet.value(0);
+            ~erroneusWaveformMouse.value(0, ~erroneusWaveformViews[0], 900, 0);
+            ~erroneusSaveSelectionSet.value(0);
+            ~erroneusWaveformRefresh.value(0);
+            if(~erroneusSampleSetMenus[0].items != ["Set 1", "Set 2"], { Error("Sets menu must list saved sets").throw; });
+            if(~erroneusSampleSetSlotMenus[0][0].items != ["-", "Set 1", "Set 2"], { Error("Slot menus must list sets").throw; });
+            ~erroneusSampleSetSlotMenus[0][0].valueAction_(1);
+            ~erroneusSampleSetSlotMenus[0][1].valueAction_(2);
+            if(~erroneusWaveforms[0][\selected] != [0], { Error("Morph at A must select set A").throw; });
+            ~erroneusSampleMorphSliders[0].valueAction_(1);
+            if(~erroneusWaveforms[0][\selected] != [3], { Error("Morph at B must select set B").throw; });
+            if(~erroneusSampleMorphLabels[0].string != "100%", { Error("Morph label should read 100%").throw; });
+            if(~erroneusRegionPushed.includes(0).not, { Error("A morph must push the new regions to playback").throw; });
+            ~erroneusSampleSetMenus[0].valueAction_(0);
+            if(~erroneusWaveforms[0][\selected] != [0], { Error("Choosing a set must recall it").throw; });
+            ~erroneusDeleteSelectionSet.value(0, ~erroneusSampleMenuSet.value(0));
+            ~erroneusWaveformRefresh.value(0);
+            if(~erroneusSampleSetMenus[0].items != ["Set 2"] or: { ~erroneusSampleSetSlotMenus[0][0].value != 0 }, {
+                Error("Deleting a set must update the menus and empty its slot").throw;
+            });
+            ~erroneusRegionPush = ~erroneusRegionPushSaved;
             if(~erroneusPlayheadClients[\sampleWaveforms].isNil, { Error("Sample window must subscribe to playheads").throw; });
             ~erroneusPlayheadValues[0] = [100, 200, 0, 0.5, 1, 0, 0, SystemClock.seconds];
             ~erroneusWaveformViews[0].refresh;

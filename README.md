@@ -192,6 +192,23 @@ The **Rate** slider (-2 to 2, with **1** and **-1** buttons for native speed for
 ~erroneusSetEdgeFade.value(0, 0, 30);  // hard starts, 30 ms fade out
 ```
 
+### Selection sets and morph
+
+Each track can keep up to 16 saved selections ("sets") of its sample. In the **Sets** row of the Samples window, **Save** stores the current selection as a new set (named Set 1, Set 2, ...). Choosing a set from the menu, or **Recall**, selects its regions. **Update** replaces the chosen set's regions with the current selection, and **Delete** removes the set.
+
+The **A** and **B** menus pick two sets, and the slider beside them morphs the selection from A (left) to B (right). Regions in both sets stay selected the whole way. As the slider moves right, regions only in A drop out and regions only in B come in, a few at a time, in a fixed shuffled order: halfway, half of each set's own regions are selected. The same slider position always gives the same selection. A slot left at **-** counts as an empty set, so with B empty the slider thins A out to nothing (and an empty selection plays the whole file). The morph changes the selection like a click does, so direct playback and the step sequencer follow it.
+
+Sets store frame spans, not region numbers, so they survive onset edits and sensitivity changes: a region belongs to a set when its middle lies inside one of the set's spans. Sets belong to the loaded file and are cleared when the sample is replaced. They are saved in projects.
+
+The slider is meant for a hardware fader (MPD32 mapping is still to come). From code:
+
+```supercollider
+~erroneusSaveSelectionSet.value(0);             // save track 1's selection; returns the set id
+~erroneusSetSelectionSlot.value(0, \a, 0);      // set id 0 in slot A (nil = none)
+~erroneusSetSelectionSlot.value(0, \b, 1);
+~erroneusSetSelectionMorph.value(0, 0.5);       // 0 = A, 1 = B
+```
+
 ### Position reference
 
 Position is an absolute fraction of the loaded file. Scan and drift offset it; Scan Hz defaults to 0.
@@ -272,7 +289,7 @@ Initial target: Dell Latitude 7300, 32 GB RAM, Linux, 48 kHz, 256-sample audio b
 
 - tempo, clock run/pause and the click level;
 - for each track: its sample and whether it was peak-normalized, the 14 sound parameters, the filter and EQ modules and their settings, the four modulators (including sync divisions), mute, grain sync, playback mode, loop length, rate, edge fades and onset snap;
-- onset sensitivity, manually added, removed and dragged markers, the selected regions, and the step sequence with its tails and rolls (and whether it was playing).
+- onset sensitivity, manually added, removed and dragged markers, the selected regions, the selection sets with their A/B slots and morph position, and the step sequence with its tails and rolls (and whether it was playing).
 
 Audio is referenced, not copied into the project. Each sample is stored by a path relative to the project file and by its absolute path. Opening tries the relative path, then the absolute one, then a file with the same name beside the project, so a folder holding the project and its samples can be moved or copied as a whole. A sample that cannot be found leaves its track empty; every other setting still loads and a warning names the missing file. Opening a project replaces the current state. Samples that are already loaded the same way are kept, not reloaded.
 

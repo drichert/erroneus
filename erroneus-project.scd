@@ -221,6 +221,24 @@
     (module: id, settings: settings)
 };
 
+// Saved selection sets of a track: name and spans per set, the sets in the
+// morph slots A and B (indices into sets, or absent) and the morph position.
+~erroneusProjectNormalizeSets = { |raw|
+    var get, sets, slot;
+    get = { |d, k| ~erroneusProjGet.value(d, k) };
+    sets = ~erroneusProjList.value(get.(raw, \sets)).keep(~erroneusWaveformSetMax ? 16).collect({ |s, i|
+        (
+            name: ~erroneusProjString.value(get.(s, \name)) ?? { "Set " ++ (i + 1) },
+            spans: ~erroneusProjSpans.value(get.(s, \spans))
+        )
+    });
+    slot = { |k|
+        var i = ~erroneusProjInt.value(get.(raw, k), nil);
+        if(i.notNil and: { i >= 0 } and: { i < sets.size }, { i }, { nil })
+    };
+    (sets: sets, a: slot.(\a), b: slot.(\b), morph: ~erroneusProjFloat.value(get.(raw, \morph), 0.0, 0, 1))
+};
+
 ~erroneusProjectNormalizeTrack = { |raw, track|
     var get, defaults, sample, playback, onsets, mods, params, mode, beats, division;
     get = { |d, k| ~erroneusProjGet.value(d, k) };
@@ -290,6 +308,7 @@
                 selected: ~erroneusProjSpans.value(get.(onsets, \selected))
             )
         }, { nil }),
+        selectionSets: if(sample.notNil, { ~erroneusProjectNormalizeSets.value(get.(raw, \selectionSets)) }, { nil }),
         sequence: if(sample.notNil, { ~erroneusProjectNormalizeSequence.value(get.(raw, \sequence)) }, { nil })
     )
 };
@@ -426,6 +445,15 @@
                         selected: entry[\selected].collect({ |i| ~erroneusWaveformRegion.value(entry, i) })
                     )
                 },
+                selectionSets: entry !? {
+                    var sets = entry[\sets] ? Array.new;
+                    (
+                        sets: sets.collect({ |set| (name: set[\name], spans: set[\spans]) }),
+                        a: sets.detectIndex({ |set| set[\id] == entry[\setA] }),
+                        b: sets.detectIndex({ |set| set[\id] == entry[\setB] }),
+                        morph: entry[\morph] ? 0
+                    )
+                },
                 sequence: seq !? {
                     (
                         stepDiv: seq[\stepDiv], autoLength: seq[\autoLength], length: seq[\length],
@@ -459,6 +487,21 @@
     entry[\selected] = indices.reject(_.isNil).asSet.asArray.sort;
     entry[\anchor] = nil;
     missing
+};
+
+// Replace a ready entry's selection sets with saved ones. The selection itself
+// is restored from onsets.selected, so the morph is not re-applied here.
+~erroneusProjectRestoreSets = { |entry, data|
+    var sets, slotId;
+    data = data ? (sets: [], morph: 0);
+    sets = data[\sets].collect({ |set, i| (id: i, name: set[\name], spans: set[\spans].collect(_.copy)) });
+    slotId = { |i| if(i.notNil, { sets[i] !? { |set| set[\id] } }, { nil }) };
+    entry[\sets] = sets;
+    entry[\nextSetId] = sets.size;
+    entry[\setA] = slotId.(data[\a]);
+    entry[\setB] = slotId.(data[\b]);
+    entry[\morph] = data[\morph] ? 0;
+    entry
 };
 
 // A fresh sequence model (no undo history) for a track from saved data.
@@ -690,6 +733,7 @@
                             if(missing > 0, {
                                 warn.("Track " ++ (t + 1) ++ ": " ++ missing ++ " selected region(s) no longer match the file.");
                             });
+                            ~erroneusProjectRestoreSets.value(entry, track[\selectionSets]);
                             ~erroneusRegionPush.value(t);
                             if(track[\playback][\snapToOnsets] and: { ~erroneusApplySnap.notNil } and: { ~erroneusMainValues.notNil }, {
                                 ~erroneusApplySnap.value(t);

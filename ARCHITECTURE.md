@@ -198,6 +198,8 @@ ends exactly where the next begins.
 
 **Waveform and onsets.** `erroneus-waveform.scd` analyzes each loaded file in `sclang` with `SoundFile` (chunked on AppClock; no server involvement) into a four-level min/max peak pyramid of the mono mix (32, 256, 2048 and 16384 frames per bin; drawing picks the coarsest level with at least one bin per pixel, and zooming past 32 frames per pixel reads the visible raw samples from disk and caches them) and a log-energy flux curve (dB rise per 512-frame hop). Onsets are local maxima of that curve above an adaptive threshold (local mean + k × deviation, k set by the sensitivity slider), at least 60 ms apart; positions are hop-resolution (~12 ms at 44.1 kHz) and fall on the hop containing the attack. This is an energy detector: it handles percussive material well and will miss soft or pitched, overlapping attacks. Regions are the spans between `0`, the onsets and the file length; the selection is a set of region indices, exposed as frame spans. Analysis is keyed by session, load generation and path, so replaced or unloaded samples discard their entry and late results are ignored.
 
+**Selection sets.** A track can save its selection as named sets (at most 16, `~erroneusWaveformSetMax`), kept on the waveform entry, so they belong to the loaded file and go when it is replaced. A set stores frame spans; a region belongs to a set when its midpoint falls inside one of the spans, so a set survives onset edits (a split region stays covered on both sides). Two slots, A and B, each name a set or none (an empty set). The morph position x (0–1) gives the selection: regions in both sets always; of the regions only in A, the first round(x × n) in a fixed seeded shuffle are dropped; of those only in B, the first round(x × m) in the same kind of shuffle are added. The selection therefore changes monotonically from A to B, its size moves roughly linearly, the changes are spread across the file rather than sweeping it, and a position always gives the same selection. Only a changed selection is passed on: it reaches direct playback and the sequencer through the same path as a click, so a fader sweep makes as many region pushes (and sequence undo steps) as distinct selections it passes through. Steps of regions that drop out lose their tails and rolls, as with any deselection. The track-level API (`~erroneusSetSelectionMorph`, `~erroneusSetSelectionSlot`, `~erroneusSaveSelectionSet`, `~erroneusUpdateSelectionSet`, `~erroneusDeleteSelectionSet`, `~erroneusRecallSelectionSet`) is what a controller mapping should call.
+
 **Limitations:** in-RAM audio only (no disk streaming), no crossfaded
 source changes, no
 pitch-preserving time stretching. The 2^24-frame guard prevents unsafe
@@ -303,6 +305,8 @@ tracks[4]
                 rate (-2..2), fadeInMs, fadeOutMs, snapToOnsets
   onsets        sensitivity, added[], removed[] (frames),
                 moved[] ([detectedFrame, currentFrame]), selected[] (spans)
+  selectionSets sets[] { name, spans[] }, a, b (index into sets, absent = none),
+                morph (0-1)
   sequence      stepDiv, autoLength, length, playing, suppressed[] (spans),
                 steps[] { kind (region | rest), span, tail, roll }
 ```
