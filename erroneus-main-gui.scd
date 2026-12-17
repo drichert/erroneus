@@ -79,7 +79,8 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
 
 // Onset snap: with ~erroneusSnapOnsets[t] on and a ready waveform, Position
 // (grains) and startOffset (stem/retrigger playback start) land on the nearest
-// onset. The slider keeps the raw value; the synth gets the snapped one.
+// onset, and Position drift jumps between onsets instead of sliding. The
+// slider keeps the raw value; the synth gets the snapped one.
 ~erroneusSnapOnsets = Array.fill(4, false);
 ~erroneusSnappedFraction = { |trackIndex, fraction|
     var entry, onsets;
@@ -89,6 +90,22 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
         (onsets.minItem({ |f| (f - (fraction * entry[\frames])).abs }) / entry[\frames])
     }, { fraction })
 };
+// Position drift snaps on the server: the track gets the onset table and
+// driftSnap while snap is on and the waveform is ready.
+~erroneusPushDriftSnap = { |trackIndex|
+    var entry, table;
+    entry = if(~erroneusWaveforms.notNil, { ~erroneusWaveforms[trackIndex] });
+    if(~erroneusSnapOnsets[trackIndex] and: { entry.notNil and: { entry[\status] == \ready } }
+        and: { ~erroneusOnsetBuffers.notNil } and: { ~erroneusOnsetTable.notNil }, {
+        table = ~erroneusOnsetTable.value(entry[\onsets], entry[\frames]);
+        Server.default.makeBundle(nil, {
+            ~erroneusOnsetBuffers[trackIndex].setn(0, table[1]);
+            ~erroneusTracks[trackIndex].set(\onsetCount, table[0].size, \driftSnap, 1);
+        });
+    }, {
+        ~erroneusTracks[trackIndex].set(\driftSnap, 0);
+    });
+};
 ~erroneusApplySnap = { |trackIndex|
     var raw, snapped;
     if(~erroneusTracks.notNil and: { ~erroneusTracks.size > trackIndex }, {
@@ -96,6 +113,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
         snapped = ~erroneusSnappedFraction.value(trackIndex, raw);
         ~erroneusTracks[trackIndex].set(\position, snapped,
             \startOffset, if(~erroneusSnapOnsets[trackIndex], snapped, 0));
+        ~erroneusPushDriftSnap.value(trackIndex);
     });
 };
 
