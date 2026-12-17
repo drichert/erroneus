@@ -576,7 +576,7 @@
         var effectiveDuration, effectivePitch, effectiveGrainMix;
         var effectiveRingMix, effectiveRoot, effectiveRingTime;
         var effectiveDrive, effectiveSpace;
-        var seqActive, seqBeatNow, seqDelta, seqResync, seqPos, seqIdx, seqTrig, seqRow, seqRatio;
+        var seqActive, seqBeatNow, seqDelta, seqResync, seqPos, seqIdx, seqTrig, seqTableEdit, seqRow, seqRatio;
         var seqElapsed, seqSecsPerBeat, seqRegionSecs, seqGateSecs, seqRawFrame, seqGate;
         var seqEnv, seqFrame, seqGrainRatio;
         var hasRegion, beatCount, loopBeats, regionIdx, regionStart, regionEnd, regionLen;
@@ -805,14 +805,19 @@
                 seqBeatNow % seqBeats.max(0.0625)
             );
             seqIdx = IndexInBetween.kr(seqTimeBuf, seqPos).floor;
-            // A new hit starts when the row changes, the sequence wraps, or it resyncs.
+            // A pushed edit swaps the tables (and maybe the length) mid-play. That
+            // moves the row index and position without any hit time being reached,
+            // so it must not start a hit: new steps sound when the sequence gets there.
+            seqTableEdit = (Changed.kr(seqTimeBuf) + Changed.kr(seqBeats)).clip(0, 1);
+            // A new hit starts when the row changes, the sequence wraps, or the
+            // transport resyncs (reset, enable, synth start).
             seqTrig = (
-                ((seqIdx - Delay1.kr(seqIdx)).abs > 0.5)
-                + ((seqPos - Delay1.kr(seqPos)) < 0)
-                + seqResync
+                ((((seqIdx - Delay1.kr(seqIdx)).abs > 0.5)
+                    + ((seqPos - Delay1.kr(seqPos)) < 0)) * (1 - seqTableEdit))
+                + clockReset + Impulse.kr(0) + Changed.kr(seqOn)
             ).clip(0, 1);
-            // The current row is read directly; no latching is needed.
-            seqRow = 7.collect({ |k| BufRd.kr(1, seqParamBuf, (seqIdx * 8) + k, 0, 1) });
+            // A hit latches its row, so a table swap never changes the sounding hit.
+            seqRow = 7.collect({ |k| Latch.kr(BufRd.kr(1, seqParamBuf, (seqIdx * 8) + k, 0, 1), seqTrig) });
             seqRatio = seqRow[4].max(0.01);
             seqElapsed = Sweep.ar(seqTrig, clockSignals[3]);
             seqSecsPerBeat = 60 / bpm.clip(30, 300);
