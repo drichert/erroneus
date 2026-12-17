@@ -19,7 +19,8 @@ try({
     }.value;
 
     // Render 4 s of the sequence on one track; returns the left channel.
-    render = { |seq, name|
+    // extra: more score commands (e.g. a mid-render table swap).
+    render = { |seq, name, extra = #[]|
         var table, padded, score, scorePath, outPath, result, file, data, left;
         table = ~erroneusSeqTable.value(seq, rate * 4);
         padded = ~erroneusSeqPadded.value(table);
@@ -44,7 +45,7 @@ try({
                 \drive, 0, \space, 0,
                 \seqOn, 1, \seqTimeBuf, 1, \seqParamBuf, 2, \seqBeats, table[\beats], \bpm, 120]],
             [4.0, [\c_set, 0, 0]]
-        ]);
+        ] ++ extra);
         score.writeOSCFile(scorePath);
         result = ("scsynth -N" + scorePath.quote + "_" + outPath.quote + rate
             + "WAV int16 -i 2 -o 2 -m 131072 > /dev/null 2>&1").systemCmd;
@@ -117,6 +118,34 @@ try({
     // Decay 0.5: each hit half as loud as the one before.
     if(rms.value(snd, 0.0, 0.12) < (2 * rms.value(snd, 0.25, 0.37) * 0.9), { fail.value("roll amplitude must fall per hit") });
     if(rms.value(snd, 0.6, 0.9) > 0.002, { fail.value("roll step should be followed by silence") });
+
+    // 4. Adding a step while playing must not sound it at once: it plays when
+    //    the sequence reaches it. A, rest, rest, rest is swapped at 0.75 s (mid
+    //    step 1) for A, B, B, rest. B at step 1 has passed and stays silent until
+    //    the next loop; B at step 2 still plays on time at 1.0 s.
+    seq = ~erroneusSeqNew.value;
+    ~erroneusSeqSetStepDiv.value(seq, 1);
+    ~erroneusSeqSync.value(seq, [[0, rate]]);
+    3.do({ ~erroneusSeqInsertRest.value(seq) });
+    table = ~erroneusSeqNew.value;
+    ~erroneusSeqSetStepDiv.value(table, 1);
+    ~erroneusSeqSync.value(table, [[0, rate], [rate, rate * 2], [rate, rate * 2]]);
+    ~erroneusSeqInsertRest.value(table);
+    if(~erroneusSeqTable.value(table, rate * 4)[\beats] != ~erroneusSeqTable.value(seq, rate * 4)[\beats],
+        { fail.value("swap test needs equal lengths") });
+    table = ~erroneusSeqPadded.value(~erroneusSeqTable.value(table, rate * 4));
+    snd = render.value(seq, "swap", [
+        [0.0, [\b_alloc, 4, 1024]],
+        [0.0, [\b_alloc, 5, 1024 * 8]],
+        [0.0, [\b_setn, 4, 0, 1024] ++ table[0]],
+        [0.0, [\b_setn, 5, 0, 1024 * 8] ++ table[1]],
+        [0.75, [\n_set, 1001, \seqTimeBuf, 4, \seqParamBuf, 5]]
+    ]);
+    if(rms.value(snd, 0.05, 0.45) < 0.05, { fail.value("swap: step A silent") });
+    if(rms.value(snd, 0.8, 0.95) > 0.002, { fail.value("swap: added step played when entered: " ++ rms.value(snd, 0.8, 0.95)) });
+    if(rms.value(snd, 1.05, 1.45) < 0.05, { fail.value("swap: step ahead of the playhead did not play") });
+    if((zc.value(snd, 1.05, 1.45) - 1000).abs > 60, { fail.value("swap: wrong region at step 2") });
+    if(rms.value(snd, 2.55, 2.95) < 0.05, { fail.value("swap: added step silent on the next loop") });
 
     "ERRONEUS_SEQUENCE_RENDER_OK".postln;
 }, { |e| e.errorString.postln; "ERROR: sequence render test failed".postln; });
