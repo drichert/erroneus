@@ -200,19 +200,21 @@
     })
 };
 
-// EQ insert: the selected module and the settings of every registered module.
-// An unknown module falls back to the default; unknown modules' settings are
-// dropped; values snap to the module's steps. Files without "eq" load flat.
-~erroneusProjectNormalizeEq = { |raw|
+// Insert slot (filter, EQ): the selected module and the settings of every
+// registered module. An unknown module falls back to the slot's default;
+// unknown modules' settings are dropped; stepped values snap to their steps
+// and continuous ones are clipped to their range. Files without the slot's
+// field load its defaults.
+~erroneusProjectNormalizeInsert = { |kind, raw|
     var id, settings, saved;
     id = ~erroneusProjGet.value(raw, \module) !? { |m| m.asString.asSymbol };
-    if(~erroneusEqModule.value(id).isNil, { id = ~erroneusEqDefaultModuleId.value });
+    if(~erroneusInsertModule.value(kind, id).isNil, { id = ~erroneusInsertDefaultModuleId.value(kind) });
     saved = ~erroneusProjGet.value(raw, \settings);
     settings = IdentityDictionary.new;
-    ~erroneusEqModuleList.do({ |m|
+    ~erroneusInsertModules.value(kind).do({ |m|
         var values = IdentityDictionary.new, mine = ~erroneusProjGet.value(saved, m[\id]);
         m[\params].do({ |p|
-            values[p[\key]] = ~erroneusEqSnap.value(p, ~erroneusProjNum.value(~erroneusProjGet.value(mine, p[\key]), p[\default]));
+            values[p[\key]] = ~erroneusInsertSnap.value(p, ~erroneusProjNum.value(~erroneusProjGet.value(mine, p[\key]), p[\default]));
         });
         settings[m[\id]] = values;
     });
@@ -264,7 +266,8 @@
     onsets = get.(raw, \onsets);
     (
         sample: sample,
-        eq: ~erroneusProjectNormalizeEq.value(get.(raw, \eq)),
+        eq: ~erroneusProjectNormalizeInsert.value(\eq, get.(raw, \eq)),
+        filter: ~erroneusProjectNormalizeInsert.value(\filter, get.(raw, \filter)),
         mute: ~erroneusProjBool.value(get.(raw, \mute), false),
         grainDivision: if(~erroneusClockDivisions.includes(division), division, 0),
         params: params,
@@ -398,7 +401,8 @@
                     )
                 }),
                 mute: (~erroneusTrackMutes !? { |a| a[t] }) == 1,
-                eq: ~erroneusEqStates !? { |a| a[t] },
+                eq: ~erroneusInsertStates !? { |d| d[\eq][t] },
+                filter: ~erroneusInsertStates !? { |d| d[\filter][t] },
                 grainDivision: (~erroneusTrackDivisions !? { |a| a[t] }) ? 0,
                 params: params,
                 mods: 4.collect({ |slot|
@@ -504,10 +508,12 @@
     [~erroneusMainValues, ~erroneusGuiValues].do({ |cache|
         if(cache.notNil, { ~erroneusParamKeys.do({ |k| cache[t][k] = track[\params][k]; }); });
     });
-    track[\eq][\settings].keysValuesDo({ |id, values|
-        values.keysValuesDo({ |key, value| ~erroneusSetEqParam.value(t, key, value, id); });
+    ~erroneusInsertKinds.do({ |kind|
+        track[kind][\settings].keysValuesDo({ |id, values|
+            values.keysValuesDo({ |key, value| ~erroneusSetInsertParam.value(kind, t, key, value, id); });
+        });
+        ~erroneusSetInsertModule.value(kind, t, track[kind][\module]);
     });
-    ~erroneusSetEqModule.value(t, track[\eq][\module]);
     ~erroneusSetTrackMute.value(t, track[\mute].binaryValue);
     ~erroneusSetTrackDivision.value(t, track[\grainDivision]);
     ~erroneusSetSamplePlayback.value(t, ~erroneusProjectModeNames.indexOf(pb[\mode]), pb[\beats]);

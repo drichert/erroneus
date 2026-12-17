@@ -10,14 +10,14 @@ var fail = { |message| Error(message).throw };
 try({
     ~erroneusCompileOnly = true;
     thisProcess.interpreter.executeFile("erroneus-v0.scd");
-    if(~erroneusEqModule.value(\eq550).isNil, { fail.value("550 EQ module was not registered") });
+    if(~erroneusInsertModule.value(\eq, \eq550).isNil, { fail.value("550 EQ module was not registered") });
 
     events = List[
         [0.0, [\d_recv, SynthDef(\eqTestSource, { |bus = 0|
             Out.ar(bus, [SinOsc.ar(1000), SinOsc.ar(40)] * 0.25)
         }).asBytes]],
         [0.0, [\d_recv, SynthDef(\eqTestTap, { |bus = 0| Out.ar(0, In.ar(bus, 2)) }).asBytes]],
-        [0.0, [\d_recv, ~erroneusEqModule.value(\eq550)[\makeDef].value.asBytes]],
+        [0.0, [\d_recv, ~erroneusInsertModule.value(\eq, \eq550)[\makeDef].value.asBytes]],
         [0.0, [\s_new, \eqTestSource, 1000, 1, 0, \bus, 30]],
         [0.0, [\s_new, \erroneusEq550, 1001, 3, 1000, \bus, 30]],
         [0.0, [\s_new, \eqTestTap, 1002, 3, 1001, \bus, 30]],
@@ -62,9 +62,9 @@ try({
 
     // Snapping to the module's steps.
     {
-        var gain = ~erroneusEqParamSpec.value(\eq550, \lmfGain), f = ~erroneusEqParamSpec.value(\eq550, \lfFreq);
-        if(~erroneusEqSnap.value(gain, 7.4) != 6 or: { ~erroneusEqSnap.value(gain, 99) != 12 }, { fail.value("gain snap") });
-        if(~erroneusEqSnap.value(f, 120) != 100 or: { ~erroneusEqSnap.value(f, "x") != 100 }, { fail.value("frequency snap") });
+        var gain = ~erroneusInsertParamSpec.value(\eq, \eq550, \lmfGain), f = ~erroneusInsertParamSpec.value(\eq, \eq550, \lfFreq);
+        if(~erroneusInsertSnap.value(gain, 7.4) != 6 or: { ~erroneusInsertSnap.value(gain, 99) != 12 }, { fail.value("gain snap") });
+        if(~erroneusInsertSnap.value(f, 120) != 100 or: { ~erroneusInsertSnap.value(f, "x") != 100 }, { fail.value("frequency snap") });
     }.value;
     "ERRONEUS_EQ_RENDER_OK".postln;
     0.exit;

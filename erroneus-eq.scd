@@ -1,7 +1,7 @@
 // Erroneus EQ modules for the per-track EQ insert slot.
 // erroneus-v0.scd loads this file from its own folder before the engine starts.
 //
-// Adding a module: call ~erroneusEqRegister with an Event holding
+// Adding a module: call ~erroneusInsertRegister with \eq and an Event holding
 //   id        Symbol stored in project files; never rename it once released.
 //   name      Menu label.
 //   defName   Its SynthDef name.
@@ -10,13 +10,16 @@
 //             one control per parameter key. It must be silent-safe and add
 //             no latency, so the four tracks stay aligned.
 //   params    Array of parameter Events:
-//               key, label, steps (allowed values, ascending), default,
-//               names (optional: one label per step, drawn as a button),
+//               key, label, default, and either
+//               steps (allowed values, ascending) for a stepped parameter, or
+//               spec (a ControlSpec) for a continuous one;
+//               names (optional, stepped only: one label per step, drawn as a button),
 //               format (optional: value -> short readout string).
 //   bands     Array of (label, keys) columns for the panel.
 //   switches  Parameter keys drawn in the slot's header row (e.g. in/out).
-// The engine snaps every value to the nearest step, keeps each module's
-// settings when switching modules, and saves them in the project.
+// The engine snaps stepped values to the nearest step, clips continuous ones
+// to their range, keeps each module's settings when switching modules, and
+// saves them in the project. erroneus-filter.scd follows the same contract.
 
 (
 var hz = { |v| if(v >= 1000, { (v / 1000).asString.replace(".0", "") ++ "k" }, { v.asInteger.asString }) };
@@ -31,7 +34,7 @@ var shape = { |key| (key: key, label: "Shape", steps: [0, 1], default: 0, names:
 // eleven gain steps, and a peak/shelf switch on the outer bands. Bandwidth is
 // proportional to gain, as on the original: gentle settings are broad, large
 // boosts and cuts are narrower. Linear and stock UGens only (no console colour).
-~erroneusEqRegister.value((
+~erroneusInsertRegister.value(\eq, (
     id: \eq550,
     name: "550 4-band",
     defName: \erroneusEq550,
