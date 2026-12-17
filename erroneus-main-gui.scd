@@ -142,33 +142,44 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
     });
 };
 
-// ---- EQ slot box ----
-// One tinted box per track column. The header holds the module menu and the
-// module's switches; below it one column per band, drawn from the module's
-// parameter metadata: a stepped knob with a readout, or a button for
-// named steps. The box is rebuilt when the track's module changes; values
-// are read from the engine's EQ store, not cached here.
-~erroneusMainEqColor = Color.new255(206, 220, 236);
-~erroneusMainEqHeight = 182;
+// ---- Insert slot boxes (filter, EQ) ----
+// One tinted box per slot and track column. The header holds the module
+// menu and the module's switches; below it one column per band, drawn from
+// the module's parameter metadata: a knob with a readout (stepped knobs click
+// between steps), or a button for named steps. A box is rebuilt when its
+// track's module changes; values are read from the engine's insert store,
+// not cached here.
+~erroneusMainInsertLook = (
+    filter: (color: Color.new255(232, 220, 204), height: 104, labelW: 40),
+    eq: (color: Color.new255(206, 220, 236), height: 182, labelW: 24)
+);
+~erroneusMainInsertsHeight = {
+    ~erroneusInsertKinds.collect({ |k| ~erroneusMainInsertLook[k][\height] + 6 }).sum
+};
 
-~erroneusMainEqReadout = { |spec, value|
+~erroneusMainInsertReadout = { |spec, value|
     spec[\format] !? { |f| f.value(value) } ?? { value.asString }
 };
 
 // Widget for one parameter: [key, view, readout or nil, spec].
-~erroneusMainEqWidget = { |parent, t, spec, rect|
+~erroneusMainInsertWidget = { |parent, kind, t, spec, rect|
     var steps = spec[\steps], view, readout;
     if(spec[\names].notNil, {
         view = Button(parent, rect.copy.height_(20))
             .states_(spec[\names].collect({ |n| [n] }))
             .font_(Font.default.copy.size_(10))
-            .action_({ |b| ~erroneusSetEqParam.value(t, spec[\key], steps[b.value]); });
+            .action_({ |b| ~erroneusSetInsertParam.value(kind, t, spec[\key], steps[b.value]); });
     }, {
         view = Knob(parent, Rect(rect.left + ((rect.width - 32) / 2), rect.top, 32, 32))
             .action_({ |k|
-                var i = (k.value * (steps.size - 1)).round.asInteger;
-                k.value_(i / (steps.size - 1));
-                ~erroneusSetEqParam.value(t, spec[\key], steps[i]);
+                var i;
+                if(steps.notNil, {
+                    i = (k.value * (steps.size - 1)).round.asInteger;
+                    k.value_(i / (steps.size - 1));
+                    ~erroneusSetInsertParam.value(kind, t, spec[\key], steps[i]);
+                }, {
+                    ~erroneusSetInsertParam.value(kind, t, spec[\key], spec[\spec].map(k.value));
+                });
             });
         readout = StaticText(parent, Rect(rect.left, rect.top + 32, rect.width, 14))
             .align_(\center).font_(Font.default.copy.size_(10));
@@ -176,25 +187,31 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
     [spec[\key], view, readout, spec]
 };
 
-~erroneusMainBuildEq = { |t|
-    var box, module, inner, bandW, widgets, header, x;
-    box = ~erroneusMainEqBoxes[t];
+~erroneusMainBuildInsert = { |kind, t|
+    var box, slot, module, modules, look, inner, bandW, widgets, x;
+    box = ~erroneusMainInsertBoxes[kind][t];
     box.children.do(_.remove);
-    module = ~erroneusEqModule.value(~erroneusEqStates[t][\module]);
+    slot = ~erroneusInsertSlot.value(kind);
+    look = ~erroneusMainInsertLook[kind];
+    modules = ~erroneusInsertModules.value(kind);
+    module = ~erroneusInsertModule.value(kind, ~erroneusInsertStates[kind][t][\module]);
     widgets = List.new;
-    StaticText(box, Rect(6, 4, 24, 22)).string_("EQ").font_(Font.default.boldVariant);
-    PopUpMenu(box, Rect(32, 4, 120, 22))
-        .items_(~erroneusEqModuleList.collect(_[\name]))
-        .value_(~erroneusEqModuleList.indexOf(module))
-        .action_({ |menu| ~erroneusSetEqModule.value(t, ~erroneusEqModuleList[menu.value][\id]); });
-    x = 158;
+    StaticText(box, Rect(6, 4, look[\labelW], 22)).string_(slot[\label]).font_(Font.default.boldVariant);
+    x = look[\labelW] + 8;
+    PopUpMenu(box, Rect(x, 4, 120, 22))
+        .items_(modules.collect(_[\name]))
+        .value_(modules.indexOf(module))
+        .action_({ |menu| ~erroneusSetInsertModule.value(kind, t, modules[menu.value][\id]); });
+    x = x + 126;
     module[\switches].do({ |key|
-        widgets.add(~erroneusMainEqWidget.value(box, t, ~erroneusEqParamSpec.value(module[\id], key), Rect(x, 5, 60, 20)));
-        x = x + 64;
+        var w = (box.bounds.width - x - 4).min(70);
+        widgets.add(~erroneusMainInsertWidget.value(box, kind, t,
+            ~erroneusInsertParamSpec.value(kind, module[\id], key), Rect(x, 5, w, 20)));
+        x = x + w + 4;
     });
     if(module[\bands].isEmpty, {
         StaticText(box, Rect(8, 34, box.bounds.width - 16, 22))
-            .string_("No EQ on this track.").font_(Font.default.copy.size_(11));
+            .string_("No " ++ slot[\label].toLower ++ " on this track.").font_(Font.default.copy.size_(11));
     });
     inner = box.bounds.width - 8;
     bandW = inner / module[\bands].size.max(1);
@@ -204,26 +221,30 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             .font_(Font.default.boldVariant.size_(11));
         y = y + 18;
         band[\keys].do({ |key|
-            var spec = ~erroneusEqParamSpec.value(module[\id], key);
-            widgets.add(~erroneusMainEqWidget.value(box, t, spec, Rect(bx + 3, y, bandW - 6, 48)));
+            var spec = ~erroneusInsertParamSpec.value(kind, module[\id], key);
+            widgets.add(~erroneusMainInsertWidget.value(box, kind, t, spec, Rect(bx + 3, y, bandW - 6, 48)));
             y = y + if(spec[\names].notNil, 24, 50);
         });
     });
-    ~erroneusMainEqWidgets[t] = widgets;
-    ~erroneusMainEqBuiltFor[t] = module[\id];
+    ~erroneusMainInsertWidgets[kind][t] = widgets;
+    ~erroneusMainInsertBuiltFor[kind][t] = module[\id];
 };
 
-~erroneusMainRefreshEq = {
-    if(~erroneusMainEqBoxes.notNil, {
-        4.do({ |t|
-            var state = ~erroneusEqStates[t], values;
-            if(~erroneusMainEqBuiltFor[t] != state[\module], { ~erroneusMainBuildEq.value(t); });
-            values = state[\settings][state[\module]];
-            ~erroneusMainEqWidgets[t].do({ |w|
-                var steps = w[3][\steps], i = steps.indexOf(values[w[0]]) ? 0;
-                if(w[3][\names].notNil, { w[1].value_(i) }, {
-                    w[1].value_(i / (steps.size - 1));
-                    w[2].string_(~erroneusMainEqReadout.value(w[3], values[w[0]]));
+~erroneusMainRefreshInserts = {
+    if(~erroneusMainInsertBoxes.notNil, {
+        ~erroneusInsertKinds.do({ |kind|
+            4.do({ |t|
+                var state = ~erroneusInsertStates[kind][t], values;
+                if(~erroneusMainInsertBuiltFor[kind][t] != state[\module], { ~erroneusMainBuildInsert.value(kind, t); });
+                values = state[\settings][state[\module]];
+                ~erroneusMainInsertWidgets[kind][t].do({ |w|
+                    var spec = w[3], steps = spec[\steps], value = values[w[0]], i;
+                    if(steps.notNil, { i = steps.indexOf(value) ? 0 });
+                    case
+                    { spec[\names].notNil } { w[1].value_(i) }
+                    { steps.notNil } { w[1].value_(i / (steps.size - 1)) }
+                    { w[1].value_(spec[\spec].unmap(value)) };
+                    w[2] !? { |r| r.string_(~erroneusMainInsertReadout.value(spec, value)) };
                 });
             });
         });
@@ -231,7 +252,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
 };
 
 ~erroneusMainRefresh = {
-    ~erroneusMainRefreshEq.value;
+    ~erroneusMainRefreshInserts.value;
     if(~erroneusMainRows.notNil, {
         4.do({ |t|
             var trackValues;
@@ -256,7 +277,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
 };
 
 ~erroneusOpenMainGUI = {
-    var window, colW, colGap, left, topH, rowH, rowsTop, meterY, meterHeight, masterX, eqTop;
+    var window, colW, colGap, left, topH, rowH, rowsTop, meterY, meterHeight, masterX, insertTop;
 
     if(~erroneusLevelFader.isNil, {
         "Evaluate erroneus-meter-gui.scd before opening the main panel.".warn;
@@ -281,11 +302,11 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             meterHeight = 124;
             rowsTop = meterY + meterHeight + 34;
             masterX = left + (4 * (colW + colGap));
-            eqTop = rowsTop + (rowH * 13) + 8;
+            insertTop = rowsTop + (rowH * 13) + 8;
 
             window = Window(
                 ~erroneusMainTitle.value,
-                Rect(60, 45, masterX + 102, eqTop + ~erroneusMainEqHeight + 62)
+                Rect(60, 45, masterX + 102, insertTop + ~erroneusMainInsertsHeight.value + 56)
             );
             ~erroneusMainWindow = window;
 
@@ -361,9 +382,14 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             ~erroneusMainMeters = Array.newClear(5);
             ~erroneusMainGrainSyncMenus = Array.newClear(4);
             ~erroneusMainGrainSyncStatus = Array.newClear(4);
-            ~erroneusMainEqBoxes = Array.newClear(4);
-            ~erroneusMainEqWidgets = Array.fill(4, { [] });
-            ~erroneusMainEqBuiltFor = Array.newClear(4);
+            ~erroneusMainInsertBoxes = IdentityDictionary.new;
+            ~erroneusMainInsertWidgets = IdentityDictionary.new;
+            ~erroneusMainInsertBuiltFor = IdentityDictionary.new;
+            ~erroneusInsertKinds.do({ |kind|
+                ~erroneusMainInsertBoxes[kind] = Array.newClear(4);
+                ~erroneusMainInsertWidgets[kind] = Array.fill(4, { [] });
+                ~erroneusMainInsertBuiltFor[kind] = Array.newClear(4);
+            });
 
             4.do({ |t|
                 var x, header, syncMenu, syncStatus;
@@ -392,7 +418,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                             ~erroneusSetParam.value(t, key, value);
                         });
                         ~erroneusSetTrackDivision.value(t, 0);
-                        ~erroneusResetEq.value(t);
+                        ~erroneusInsertKinds.do({ |kind| ~erroneusResetInsert.value(kind, t); });
                         ~erroneusMainRefresh.value;
                     });
 
@@ -427,8 +453,15 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                     ~erroneusMainRows[t].add([key, slider, readout, spec]);
                 });
 
-                ~erroneusMainEqBoxes[t] = CompositeView(window, Rect(x, eqTop, colW, ~erroneusMainEqHeight))
-                    .background_(~erroneusMainEqColor);
+                {
+                    var y = insertTop;
+                    ~erroneusInsertKinds.do({ |kind|
+                        var look = ~erroneusMainInsertLook[kind];
+                        ~erroneusMainInsertBoxes[kind][t] = CompositeView(window, Rect(x, y, colW, look[\height]))
+                            .background_(look[\color]);
+                        y = y + look[\height] + 6;
+                    });
+                }.value;
             });
 
             StaticText(window, Rect(masterX, topH + 4, 98, 22))
@@ -457,7 +490,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 ~erroneusUpdateStereoMeter.value(~erroneusMainMeters[index], peaks);
             });
 
-            StaticText(window, Rect(left, eqTop + ~erroneusMainEqHeight + 8, window.bounds.width - (left * 2), 46))
+            StaticText(window, Rect(left, insertTop + ~erroneusMainInsertsHeight.value + 2, window.bounds.width - (left * 2), 46))
                 .string_(
                     "Position = absolute location in the loaded file. "
                     ++ "Scan Hz 0 holds that position.\n"
@@ -475,9 +508,9 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 ~erroneusMainTransportButton = nil;
                 ~erroneusMainGrainSyncMenus = nil;
                 ~erroneusMainGrainSyncStatus = nil;
-                ~erroneusMainEqBoxes = nil;
-                ~erroneusMainEqWidgets = nil;
-                ~erroneusMainEqBuiltFor = nil;
+                ~erroneusMainInsertBoxes = nil;
+                ~erroneusMainInsertWidgets = nil;
+                ~erroneusMainInsertBuiltFor = nil;
             });
             ~erroneusMainRefresh.value;
             ~erroneusMainRefreshTransport.value;

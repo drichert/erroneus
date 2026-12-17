@@ -1,6 +1,7 @@
-// Exercise the real track, output strip, EQ insert and master SynthDefs
-// without an audio device. Each track writes its own bus (30 + 2i), an EQ
-// insert (flat) processes it in place, and its strip writes the mix (20).
+// Exercise the real track, output strip, insert and master SynthDefs
+// without an audio device. Each track writes its own bus (30 + 2i), the
+// default filter (open) and EQ (flat) inserts process it in place, and its
+// strip writes the mix (20).
 (
 var rate = 48000, dir = Platform.defaultTempDir;
 var srcPath = dir +/+ "erroneus-gain-src.wav";
@@ -29,7 +30,8 @@ try({
         [0.0, [\d_recv, ~erroneusMakeClockDef.value.asBytes]],
         [0.0, [\d_recv, ~erroneusMakeTrackDef.value.asBytes]],
         [0.0, [\d_recv, ~erroneusMakeTrackOutDef.value.asBytes]],
-        [0.0, [\d_recv, ~erroneusEqModule.value(\eq550)[\makeDef].value.asBytes]],
+        [0.0, [\d_recv, ~erroneusInsertModule.value(\filter, \multimode)[\makeDef].value.asBytes]],
+        [0.0, [\d_recv, ~erroneusInsertModule.value(\eq, \eq550)[\makeDef].value.asBytes]],
         [0.0, [\d_recv, ~erroneusMakeMasterDef.value.asBytes]],
         [0.0, [\b_allocRead, 0, srcPath]],
         [0.0, [\b_alloc, 1, 1024]],
@@ -46,7 +48,8 @@ try({
             \seqTimeBuf, 1, \seqParamBuf, 2
         ];
         events.add([0.01, [\s_new, \erroneusTrack, 1101 + i, 1, 1] ++ args]);
-        events.add([0.01, [\s_new, \erroneusEq550, 1201 + i, 3, 1101 + i, \bus, 30 + (2 * i)]]);
+        events.add([0.01, [\s_new, \erroneusFilterMultimode, 1301 + i, 3, 1101 + i, \bus, 30 + (2 * i)]]);
+        events.add([0.01, [\s_new, \erroneusEq550, 1201 + i, 3, 1301 + i, \bus, 30 + (2 * i)]]);
     });
     // Strips, addressed as 1001-1004, follow every track and insert.
     // Track 1 uses the SynthDef default level; the other tracks start at 0.

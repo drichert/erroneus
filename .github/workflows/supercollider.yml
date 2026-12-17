@@ -12,10 +12,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Install SuperCollider language and virtual display
+      - name: Install SuperCollider language, sc3-plugins and virtual display
         run: |
           sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends supercollider-language supercollider-server xvfb
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends supercollider-language supercollider-server sc3-plugins-language sc3-plugins-server xvfb
       - name: Compile SynthDef without an audio device
         shell: bash
         run: |
@@ -94,6 +94,12 @@ jobs:
           set -o pipefail
           timeout 60s xvfb-run -a sclang -D tests/eq-render.scd 2>&1 | tee /tmp/erroneus-sc-eq.log
           grep -q "ERRONEUS_EQ_RENDER_OK" /tmp/erroneus-sc-eq.log
+      - name: Render filter models offline
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 60s xvfb-run -a sclang -D tests/filter-render.scd 2>&1 | tee /tmp/erroneus-sc-filter.log
+          grep -q "ERRONEUS_FILTER_RENDER_OK" /tmp/erroneus-sc-filter.log
       - name: Smoke-test Qt slider GUI with virtual display
         shell: bash
         run: |

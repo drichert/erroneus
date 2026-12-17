@@ -14,7 +14,7 @@ The instrument favors unexpected results that can be discovered, captured, and d
 
 ## Start playing
 
-1. Install SuperCollider on Linux and configure a working audio server (PipeWire/JACK/ALSA).
+1. Install SuperCollider on Linux with sc3-plugins (Debian/Ubuntu: `sc3-plugins`), and configure a working audio server (PipeWire/JACK/ALSA). Without sc3-plugins everything runs except the Multimode 12 filter.
 2. Open `erroneus-v0.scd` in SuperCollider IDE and evaluate the main parenthesized block.
 3. Wait for `Erroneus v0.6 running` in the post window.
 4. Evaluate any of the control examples at the end of the file.
@@ -33,7 +33,7 @@ Each track needs a loaded audio file to make sound; an unloaded track is silent.
 - Per-track full-file mono/stereo sample loading with a configurable session memory budget, paired stereo file buffers.
 - Granular playback with position, scan speed, random drift, density, duration, and pitch.
 - An eight-mode per-track resonator bank, smooth distortion, and stereo reverb.
-- A per-track EQ insert slot with switchable modules; the default is a stepped four-band EQ inspired by the API 550B.
+- Per-track filter and EQ insert slots with switchable modules: three filter models (multimode 12 dB, 24 dB ladder, comb) and a stepped four-band EQ inspired by the API 550B.
 
 ### Key controls
 
@@ -56,7 +56,27 @@ Each track needs a loaded audio file to make sound; an unloaded track is silent.
 
 ## Main panel (all four tracks)
 
-`erroneus-main-gui.scd` opens a consolidated panel: one column per track (grain sync, reset, mute, a vertical level fader with stereo meters, 14 sound-shaping sliders and an EQ box), plus master stereo meters, with master BPM/transport and SILENCE ALL on top. The **Samples...** and **Modulation...** buttons open the existing sample and modulation dialogs. It keeps its own state, so it can run alongside or instead of `erroneus-gui.scd`.
+`erroneus-main-gui.scd` opens a consolidated panel: one column per track (grain sync, reset, mute, a vertical level fader with stereo meters, 14 sound-shaping sliders, a filter box and an EQ box), plus master stereo meters, with master BPM/transport and SILENCE ALL on top. The **Samples...** and **Modulation...** buttons open the existing sample and modulation dialogs. It keeps its own state, so it can run alongside or instead of `erroneus-gui.scd`.
+
+### Filter
+
+Below the sliders, each track column has a tinted **Filter** box. The menu picks the track's filter model (or **Off**), and the button beside it switches the filter in or out. Cutoff and the other knobs are continuous.
+
+- **Multimode 12** (default): 12 dB/oct lowpass, bandpass, highpass or notch (the **Mode** button cycles them), with Cutoff and Res. It is a state-variable filter, so fast cutoff sweeps stay clean; like an analog one, resonance peaks the band in BP mode too. Turned fully up, the lowpass is fully open (no filtering at all). Needs sc3-plugins.
+- **Ladder 24**: a 24 dB/oct ladder lowpass with Cutoff, Res (up to the edge of self-oscillation) and Drive.
+- **Comb**: a tuned comb with Freq, Fdbk (negative feedback sounds an octave down and hollower) and Mix.
+
+The filter sits after the reverb and before the EQ. Every track starts with Multimode 12 as a fully open lowpass, which leaves the sound unchanged. **Reset track** reopens it. Like the EQ, each track remembers every model's settings, and filter settings are saved in projects. From code:
+
+```supercollider
+~erroneusSetFilterParam.value(0, \cutoff, 800);   // track 1: cutoff at 800 Hz (clipped to 20 Hz-20 kHz)
+~erroneusSetFilterParam.value(0, \res, 0.6);      // resonance 0-1
+~erroneusSetFilterParam.value(0, \mode, 2);       // multimode: 0 LP, 1 BP, 2 HP, 3 notch
+~erroneusSetFilterModule.value(0, \ladder);       // switch model; each keeps its own settings
+~erroneusSetFilterModule.value(0, \off);          // empty slot: no filter synth at all
+```
+
+Filter parameters cannot be modulated yet; the continuous ones are built to become modulation destinations.
 
 ### EQ
 
@@ -66,7 +86,7 @@ Each track column in the main panel ends with a tinted **EQ** box. The menu pick
 - **Peak/Shelf** switches on LF and HF;
 - bandwidth that narrows as gain grows, so small moves are broad and big boosts are focused.
 
-The EQ sits after the reverb and before the Level fader, so the track meters show its effect. Every track starts with the EQ in and all bands at 0 dB, which leaves the sound unchanged. **Reset track** flattens it again. Each track remembers the settings of every module, so switching modules and back loses nothing. EQ settings are saved in projects. From code:
+The EQ sits after the filter and before the Level fader, so the track meters show its effect. Every track starts with the EQ in and all bands at 0 dB, which leaves the sound unchanged. **Reset track** flattens it again. Each track remembers the settings of every module, so switching modules and back loses nothing. EQ settings are saved in projects. From code:
 
 ```supercollider
 ~erroneusSetEqParam.value(0, \lmfFreq, 1000);  // track 1: LMF at 1 kHz
@@ -76,7 +96,7 @@ The EQ sits after the reverb and before the Level fader, so the track meters sho
 ~erroneusSetEqModule.value(0, \off);           // empty slot: no EQ synth at all
 ```
 
-New EQ modules are added in `erroneus-eq.scd` (see *EQ insert slot* in ARCHITECTURE.md).
+New filter models are added in `erroneus-filter.scd` and new EQ modules in `erroneus-eq.scd` (see *Insert slots* in ARCHITECTURE.md).
 
 ## Slider testing panel
 
@@ -251,7 +271,7 @@ Initial target: Dell Latitude 7300, 32 GB RAM, Linux, 48 kHz, 256-sample audio b
 **Save...** and **Open...** in the main panel's top bar write and read the whole project as one file (`.erroneus`, JSON inside). The main window title shows the open project's name. A project holds:
 
 - tempo, clock run/pause and the click level;
-- for each track: its sample and whether it was peak-normalized, the 14 sound parameters, the EQ module and settings, the four modulators (including sync divisions), mute, grain sync, playback mode, loop length, rate, edge fades and onset snap;
+- for each track: its sample and whether it was peak-normalized, the 14 sound parameters, the filter and EQ modules and their settings, the four modulators (including sync divisions), mute, grain sync, playback mode, loop length, rate, edge fades and onset snap;
 - onset sensitivity, manually added, removed and dragged markers, the selected regions, and the step sequence with its tails and rolls (and whether it was playing).
 
 Audio is referenced, not copied into the project. Each sample is stored by a path relative to the project file and by its absolute path. Opening tries the relative path, then the absolute one, then a file with the same name beside the project, so a folder holding the project and its samples can be moved or copied as a whole. A sample that cannot be found leaves its track empty; every other setting still loads and a warning names the missing file. Opening a project replaces the current state. Samples that are already loaded the same way are kept, not reloaded.
