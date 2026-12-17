@@ -22,6 +22,8 @@ The design borrows broad behaviors from the Torso S-4 while leaving routing, mod
               |
        private track bus
               |
+   filter insert slot (model)
+              |
      EQ insert slot (module)
               |
    output strip: level, limiter, meter, mute
@@ -29,9 +31,9 @@ The design borrows broad behaviors from the Torso S-4 while leaving routing, mod
            mix bus
 ```
 
-Each of the four tracks is a separate instance of the same SynthDef, writing pre-fader to its own private stereo bus. An EQ insert (see *EQ insert slot*) processes that bus in place, and a per-track output strip (`\erroneusTrackOut`) applies the smoothed Level control (0–1, default 0.25), the track limiter, the meter tap and mute. Tracks and metronome write to a shared private stereo mix bus; a master Synth at the tail of the group limits the summed output at 0.95 with 4 ms of additional lookahead latency.
+Each of the four tracks is a separate instance of the same SynthDef, writing pre-fader to its own private stereo bus. A filter insert and then an EQ insert (see *Insert slots*) process that bus in place, and a per-track output strip (`\erroneusTrackOut`) applies the smoothed Level control (0–1, default 0.25), the track limiter, the meter tap and mute. Tracks and metronome write to a shared private stereo mix bus; a master Synth at the tail of the group limits the summed output at 0.95 with 4 ms of additional lookahead latency.
 
-The track and master SynthDefs report measured stereo peaks at 15 Hz through a shared OSC subscription when mixer panels are visible. Reports identify the source node and are disabled when the last panel closes. Track meters tap the post-EQ, post-fader, post-track-limiter signal before mute. Master meters tap the final limited mix after track mutes.
+The track and master SynthDefs report measured stereo peaks at 15 Hz through a shared OSC subscription when mixer panels are visible. Reports identify the source node and are disabled when the last panel closes. Track meters tap the post-insert, post-fader, post-track-limiter signal before mute. Master meters tap the final limited mix after track mutes.
 
 ## Emerging design principles
 
@@ -50,7 +52,7 @@ The track and master SynthDefs report measured stereo peaks at 15 Hz through a s
 
 ## Cross-platform desktop application: design for portability
 
-**Direction, not an immediate migration.** Continue experimenting and validating audio in stock SuperCollider. Preserve the option to ship a standalone Erroneus application on Windows, macOS, and Linux without requiring the end user to install or operate the SuperCollider IDE.
+**Direction, not an immediate migration.** Continue experimenting and validating audio in SuperCollider (with sc3-plugins). Preserve the option to ship a standalone Erroneus application on Windows, macOS, and Linux without requiring the end user to install or operate the SuperCollider IDE.
 
 The preferred incremental route is a native desktop shell/controller (C++ with Qt is a promising, **provisional** choice) that launches or manages a bundled `scsynth` server, loads compiled `.scsyndef` files, and communicates over OSC. An interim package may still run `sclang` internally if needed; that is a transitional option, not a requirement for the final app. Reimplementing DSP in native code is **not** a prerequisite. Reconsider a DSP rewrite only for demonstrated performance, integration, licensing, or distribution reasons. Do not commit to a particular UI toolkit or plugin format before a functioning end-to-end prototype.
 
@@ -62,7 +64,7 @@ The preferred incremental route is a native desktop shell/controller (C++ with Q
 - **One authoritative performance state.** Scene values, morph positions, base parameters, modulation routes, sample references, and transport state should have an explicit owner and a way to publish changes. Qt controls, keyboard, mouse/tablet, MIDI/NRPN, OSC, and automation should all dispatch through the same action model, so they cannot silently diverge after external input. The existing test GUIs need not implement this immediately.
 - **Design clock and interpolation as engine-facing services.** Represent tempo, beat/bar phase, quantization, transport, and future external sync without tying them to an `AppClock`, window, or MIDI device. Keep A/B interpolation state independent of the gesture that drives it; apply bounded, appropriately smoothed parameter changes in the server and avoid per-sample messages from the UI.
 - **Keep project files portable.** When persistence arrives, use an explicitly versioned, documented data format and separate stored musical settings from runtime handles such as Synth IDs, bus numbers, and buffer IDs. Resolve user sample paths through a configurable library/project location; handle missing samples and cross-platform path conventions.
-- **Treat dependencies and audio backends as shipping concerns.** Favor stock SuperCollider UGens initially. Any additional UGen or native dependency must be available and packageable on all intended targets or carry an explicit compatibility fallback. Account for bundled library licenses, Windows/macOS/Linux audio and MIDI backend differences, device loss, shutdown cleanup, and audio safety; do not assume successful compilation means a releasable instrument.
+- **Treat dependencies and audio backends as shipping concerns.** Stock SuperCollider UGens and sc3-plugins are both fine: they are GPL-3 like SuperCollider, so a standalone app can bundle the plugin binaries beside `scsynth`, and any single plugin UGen could be ported into the project as its own UGen if ever needed. Any other UGen or native dependency must be available and packageable on all intended targets or carry an explicit compatibility fallback. Account for bundled library licenses, Windows/macOS/Linux audio and MIDI backend differences, device loss, shutdown cleanup, and audio safety; do not assume successful compilation means a releasable instrument.
 
 ### Portability checkpoints
 
@@ -252,13 +254,29 @@ Playback lives in the track SynthDef and is off by default (`seqOn = 0` leaves a
 
 Limits for now: at most 1023 hits per sequence (extra roll hits are dropped); retriggering a still-sounding hit has no crossfade.
 
-## EQ insert slot
+## Insert slots
 
-Every track has one EQ insert slot between its sound and its output strip. The slot holds one module at a time, chosen per track; **Off** runs no synth, so the track bus passes straight to the strip. A module is a SynthDef that reads the track's stereo bus and writes it back with `ReplaceOut`. It must add no latency, so stems stay aligned across tracks.
+Every track has two insert slots between its sound and its output strip: **Filter**, then **EQ**. Each slot holds one module at a time, chosen per track; **Off** runs no synth, so the track bus passes straight on. A module is a SynthDef that reads the track's stereo bus and writes it back with `ReplaceOut`. It must add no latency, so stems stay aligned across tracks.
 
-Modules live in `erroneus-eq.scd` and register with `~erroneusEqRegister`. That file documents the contract: an id stored in project files, a menu name, a SynthDef factory, and parameter metadata (key, label, allowed steps, default, and optional step names or a readout format), plus a band layout for the panel. The engine (`~erroneusSetEqModule`, `~erroneusSetEqParam`, `~erroneusResetEq`), the project file and the main panel's EQ box work only from that metadata. A new module therefore needs no engine or GUI changes. Each track keeps the settings of every module, so switching modules and back restores them. Parameters are stepped: values snap to the nearest allowed step.
+The slots are listed in `~erroneusInsertSlots` (in chain order) in `erroneus-v0.scd`. Each has its own module file, `erroneus-filter.scd` and `erroneus-eq.scd`, whose modules register with `~erroneusInsertRegister.value(kind, module)`. `erroneus-eq.scd` documents the contract: an id stored in project files, a menu name, a SynthDef factory, and parameter metadata, plus a band layout for the panel. A parameter is either **stepped** (`steps`: allowed values, snapped to the nearest; optional `names` draw it as a button) or **continuous** (`spec`: a `ControlSpec`, values clipped to its range). The engine (`~erroneusSetInsertModule`, `~erroneusSetInsertParam`, `~erroneusResetInsert`, with per-slot shorthands such as `~erroneusSetFilterParam` and `~erroneusSetEqParam`), the project file and the main panel's slot boxes work only from that metadata. A new module therefore needs no engine or GUI changes, and a new slot kind needs one entry in `~erroneusInsertSlots` plus a panel look. Each track keeps the settings of every module in every slot, so switching modules and back restores them.
 
-Switching modules frees the old synth and starts the new one in a single bundle, placed directly after the track synth. The change is not crossfaded, so a click is possible. EQ parameters are not modulation destinations yet.
+Switching modules frees the old synth and starts the new one in a single bundle, placed right after the nearest running insert earlier in the chain (or after the track synth), so the slots keep their order whichever are Off. The change is not crossfaded, so a click is possible.
+
+Insert parameters are not modulation destinations yet. Continuous parameters are the intended destinations: their `ControlSpec` maps a modulation amount onto the parameter, and every module smooths its controls with a short `Lag`, so modulation will not zipper. Routing the track's modulators to an insert synth (for example over a control bus per destination) is still to be built.
+
+### Filter models
+
+All are stereo and have a 20 ms in/out crossfade. Cutoff is continuous, 20 Hz–20 kHz on an exponential knob, and glides over 20 ms in octaves rather than Hz, so a jump moves evenly in pitch instead of covering most of the range in the first control block. The default model is **Multimode 12** with its lowpass fully open, which is transparent.
+
+Filters that will be swept fast (by hand now, by modulation later) need a topology that stays stable while its cutoff moves. Direct-form biquads do not: the first Multimode, built from `BLowPass`/`BBandPass`/`BHiPass`/`BBandStop`, spiked to 10–650× the input when the cutoff jumped across the range, and no short lag fixed it (60 ms in octaves still left 10–50× with resonance). The `RLPF` family is worse: it is also inaccurate and unstable once freq × rq nears Nyquist. Stock SuperCollider has no state-variable filter, so Multimode uses `SVF` from **sc3-plugins**. CI installs the plugins; without them the model is not registered and a warning says so.
+
+- **Multimode 12** (`multimode`, default): two-pole lowpass, bandpass, highpass and notch from one `SVF`, mode changes crossfading over 20 ms. `SVF`'s own resonance is dull (Q 0.5) at 0 and flat near 0.02, so Res 0–1 maps to 0.02–0.97, short of self-oscillation. As on analog state-variable filters, resonance peaks the band in BP mode as it peaks the lowpass. `SVF` dulls the top end slightly even at 20 kHz (−1.7 dB at 10 kHz), so in LP mode the filter fades to the dry signal over the top octave of cutoff (10–20 kHz): fully open is exactly transparent.
+- **Ladder 24** (`ladder`): four-pole transistor-ladder lowpass (`MoogFF`). Resonance reaches the edge of self-oscillation; the passband thins as it rises, as on the hardware, partly made up. Drive feeds up to 24 dB into a `tanh` stage before the ladder, blended in so drive 0 is exactly clean.
+- **Comb** (`comb`): tuned feedback comb (`CombC`) at 20 Hz–5 kHz, feedback −98 % to +98 % (negative sounds an octave down with odd harmonics only), and a dry/wet mix. The wet level is scaled by √(1 − g²) to hold broadband loudness steady; tones near the comb's pitch still ring loud and the track limiter catches them.
+
+`tests/filter-render.scd` measures each model: transparency at default settings, slopes, modes, resonance, drive and bypass, and checks that fast cutoff jumps are no louder than a slow sweep.
+
+### EQ modules
 
 **550 4-band** (`eq550`, the default), inspired by the API 550B. It has four bands with seven switched frequencies each (LF 30–400 Hz, LMF 75 Hz–1 kHz, HMF 800 Hz–12.5 kHz, HF 2.5–20 kHz), gain in steps of 0, ±2, 4, 6, 9 and 12 dB, and a peak/shelf switch on LF and HF. Bandwidth is proportional to gain: Q 0.5 when flat, rising to about 1.9 at ±12 dB. Shelves have a slight bump near the corner. The EQ in/out switch crossfades over 20 ms, and frequency and gain changes glide over 30 ms. It is built from stock biquads (`BPeakEQ`, `BLowShelf`, `BHiShelf`) and is linear: there is no model of the console amplifier's saturation. At 0 dB on every band it is transparent. `tests/eq-render.scd` measures boost, cut, bypass, and peak versus shelf.
 
@@ -277,6 +295,8 @@ tracks[4]
                 ringMix root ringTime drive space evolve
   mods[4]       wave (0-4) target (0-12) rate (Hz) depth (0-1) syncDivision
   mute, grainDivision
+  filter        module (id, e.g. "multimode" | "ladder" | "comb" | "off"),
+                settings { <module id>: { <param key>: value } } for every module
   eq            module (id, e.g. "eq550" | "off"),
                 settings { <module id>: { <param key>: value } } for every module
   playback      mode (free | syncEach | retrigger | stem | syncAll), beats,

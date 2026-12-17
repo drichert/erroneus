@@ -17,24 +17,39 @@ try({
     ~erroneusMakeMetronomeDef.value.asBytes;
     ~erroneusMakeMasterDef.value.asBytes;
     ~erroneusMakeTrackOutDef.value.asBytes;
-    // Every registered EQ module compiles, and its metadata is consistent.
-    if(~erroneusEqModule.value(\eq550).isNil or: { ~erroneusEqDefaultModuleId.value != \eq550 }, {
-        Error("550 EQ module must be registered and the default").throw;
+    // Every registered insert module compiles, and its metadata is consistent.
+    if(~erroneusInsertKinds != [\filter, \eq], { Error("Insert chain must be filter then EQ").throw; });
+    [[\eq, \eq550], [\filter, \multimode]].do({ |pair|
+        if(~erroneusInsertModule.value(*pair).isNil or: { ~erroneusInsertDefaultModuleId.value(pair[0]) != pair[1] }, {
+            Error(pair[1] ++ " must be registered and the " ++ pair[0] ++ " default").throw;
+        });
     });
-    ~erroneusEqModuleList.do({ |m|
-        var def = m[\makeDef] !? { |make| make.value };
-        var keys = m[\params].collect(_[\key]);
-        if(def.notNil, {
-            def.asBytes;
-            if(def.allControlNames.collect(_.name).includes(\bus).not, { Error(m[\id] ++ " needs a bus control").throw; });
-            keys.do({ |k| if(def.allControlNames.collect(_.name).includes(k).not, { Error(m[\id] ++ " lacks control " ++ k).throw; }); });
-        });
-        (m[\bands].collect(_[\keys]).flatten ++ m[\switches]).do({ |k|
-            if(keys.includes(k).not, { Error(m[\id] ++ " lays out unknown param " ++ k).throw; });
-        });
-        m[\params].do({ |p|
-            if(p[\steps].includes(p[\default]).not or: { p[\steps] != p[\steps].copy.sort }, {
-                Error(m[\id] ++ "." ++ p[\key] ++ " needs ascending steps holding its default").throw;
+    [\multimode, \ladder, \comb].do({ |id|
+        if(~erroneusInsertModule.value(\filter, id).isNil, { Error("Filter model " ++ id ++ " missing").throw; });
+    });
+    ~erroneusInsertSlots.do({ |slot|
+        slot[\modules].do({ |m|
+            var def = m[\makeDef] !? { |make| make.value };
+            var keys = m[\params].collect(_[\key]);
+            var tag = slot[\kind] ++ "." ++ m[\id];
+            if(def.notNil, {
+                def.asBytes;
+                if(def.allControlNames.collect(_.name).includes(\bus).not, { Error(tag ++ " needs a bus control").throw; });
+                keys.do({ |k| if(def.allControlNames.collect(_.name).includes(k).not, { Error(tag ++ " lacks control " ++ k).throw; }); });
+            });
+            (m[\bands].collect(_[\keys]).flatten ++ m[\switches]).do({ |k|
+                if(keys.includes(k).not, { Error(tag ++ " lays out unknown param " ++ k).throw; });
+            });
+            m[\params].do({ |p|
+                if(p[\steps].notNil, {
+                    if(p[\steps].includes(p[\default]).not or: { p[\steps] != p[\steps].copy.sort }, {
+                        Error(tag ++ "." ++ p[\key] ++ " needs ascending steps holding its default").throw;
+                    });
+                }, {
+                    if(p[\spec].isKindOf(ControlSpec).not or: { p[\spec].constrain(p[\default]) != p[\default] } or: { p[\names].notNil }, {
+                        Error(tag ++ "." ++ p[\key] ++ " needs steps, or a ControlSpec holding its default").throw;
+                    });
+                });
             });
         });
     });

@@ -124,33 +124,66 @@ if(~erroneusOpenGUI.isNil, {
             });
             // EQ box: built from the module metadata, writes the engine store,
             // rebuilds when the module changes, and is reset by Reset track.
-            if(~erroneusMainEqBoxes.size != 4 or: { ~erroneusMainEqBuiltFor[1] != \eq550 }, {
+            if(~erroneusMainInsertBoxes[\eq].size != 4 or: { ~erroneusMainInsertBuiltFor[\eq][1] != \eq550 }, {
                 Error("Main GUI needs a 550 EQ box per track").throw;
             });
             {
-                var w = ~erroneusMainEqWidgets[1].detect({ |w| w[0] == \lmfGain });
+                var w = ~erroneusMainInsertWidgets[\eq][1].detect({ |w| w[0] == \lmfGain });
                 w[1].valueAction_(0.83);
-                if(~erroneusEqStates[1][\settings][\eq550][\lmfGain] != 6 or: { w[2].string != "+6 dB" }, {
-                    Error("EQ gain knob must snap to a step: " ++ ~erroneusEqStates[1][\settings][\eq550][\lmfGain]).throw;
+                if(~erroneusInsertStates[\eq][1][\settings][\eq550][\lmfGain] != 6 or: { w[2].string != "+6 dB" }, {
+                    Error("EQ gain knob must snap to a step: " ++ ~erroneusInsertStates[\eq][1][\settings][\eq550][\lmfGain]).throw;
                 });
-                if(~erroneusEqStates[0][\settings][\eq550][\lmfGain] != 0, { Error("EQ knob leaked into another track").throw; });
-                ~erroneusMainEqWidgets[1].detect({ |w| w[0] == \hfShelf })[1].valueAction_(1);
-                if(~erroneusEqStates[1][\settings][\eq550][\hfShelf] != 1, { Error("EQ shelf button").throw; });
+                if(~erroneusInsertStates[\eq][0][\settings][\eq550][\lmfGain] != 0, { Error("EQ knob leaked into another track").throw; });
+                ~erroneusMainInsertWidgets[\eq][1].detect({ |w| w[0] == \hfShelf })[1].valueAction_(1);
+                if(~erroneusInsertStates[\eq][1][\settings][\eq550][\hfShelf] != 1, { Error("EQ shelf button").throw; });
             }.value;
             ~erroneusSetEqModule.value(1, \off);
             0.05.wait;
-            if(~erroneusMainEqBuiltFor[1] != \off or: { ~erroneusMainEqWidgets[1].size != 0 }, {
+            if(~erroneusMainInsertBuiltFor[\eq][1] != \off or: { ~erroneusMainInsertWidgets[\eq][1].size != 0 }, {
                 Error("EQ box must rebuild for the Off module").throw;
             });
             ~erroneusSetEqModule.value(1, \eq550);
             0.05.wait;
-            if(~erroneusEqStates[1][\settings][\eq550][\lmfGain] != 6, { Error("Switching modules must keep settings").throw; });
+            if(~erroneusInsertStates[\eq][1][\settings][\eq550][\lmfGain] != 6, { Error("Switching modules must keep settings").throw; });
             ~erroneusResetEq.value(1);
             0.05.wait;
-            if(~erroneusEqStates[1][\settings][\eq550][\lmfGain] != 0
-                or: { ~erroneusMainEqWidgets[1].detect({ |w| w[0] == \lmfGain })[2].string != "0 dB" }, {
+            if(~erroneusInsertStates[\eq][1][\settings][\eq550][\lmfGain] != 0
+                or: { ~erroneusMainInsertWidgets[\eq][1].detect({ |w| w[0] == \lmfGain })[2].string != "0 dB" }, {
                 Error("EQ reset must return to flat and redraw").throw;
             });
+            // Filter box: continuous knobs map through the param's ControlSpec,
+            // model switches rebuild the box and keep settings.
+            if(~erroneusMainInsertBoxes[\filter].size != 4 or: { ~erroneusMainInsertBuiltFor[\filter][2] != \multimode }, {
+                Error("Main GUI needs a multimode filter box per track").throw;
+            });
+            {
+                var w = ~erroneusMainInsertWidgets[\filter][2].detect({ |w| w[0] == \cutoff });
+                var cut = { ~erroneusInsertStates[\filter][2][\settings][\multimode][\cutoff] };
+                w[1].valueAction_(0.5);
+                if((cut.value - 632.46).abs > 1 or: { w[2].string != "632" }, {
+                    Error("Filter cutoff knob must map exponentially: " ++ cut.value ++ " " ++ w[2].string).throw;
+                });
+                ~erroneusMainInsertWidgets[\filter][2].detect({ |w| w[0] == \mode })[1].valueAction_(2);
+                if(~erroneusInsertStates[\filter][2][\settings][\multimode][\mode] != 2, { Error("Filter mode button").throw; });
+                ~erroneusSetFilterModule.value(2, \ladder);
+                0.05.wait;
+                if(~erroneusMainInsertBuiltFor[\filter][2] != \ladder
+                    or: { ~erroneusMainInsertWidgets[\filter][2].detect({ |w| w[0] == \drive }).isNil }, {
+                    Error("Filter box must rebuild for the ladder model").throw;
+                });
+                ~erroneusSetFilterParam.value(2, \cutoff, 1500);
+                0.05.wait;
+                w = ~erroneusMainInsertWidgets[\filter][2].detect({ |w| w[0] == \cutoff });
+                if(w[2].string != "1.5k", { Error("Filter readout must follow the engine: " ++ w[2].string).throw; });
+                ~erroneusSetFilterModule.value(2, \multimode);
+                0.05.wait;
+                if((cut.value - 632.46).abs > 1, { Error("Switching filter models must keep settings").throw; });
+                ~erroneusResetFilter.value(2);
+                0.05.wait;
+                if(cut.value != 20000 or: { ~erroneusInsertStates[\filter][2][\module] != \multimode }, {
+                    Error("Filter reset must reopen the default model").throw;
+                });
+            }.value;
             ~erroneusMainTempoBox.valueAction_(101);
             if(~erroneusBPM != 101, { Error("Main GUI tempo failed").throw; });
             ~erroneusMainTempoSlider.valueAction_(0.5);

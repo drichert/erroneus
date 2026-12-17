@@ -171,108 +171,163 @@
     ~erroneusParamNode.value(track, key).set(key, value);
 };
 
-// ---- EQ insert slot ----
-// Each track's chain is: track synth -> private stereo track bus -> EQ insert
-// (a module synth processing that bus in place) -> output strip (level,
-// limiter, meter, mute) -> mix bus. Modules are registered by erroneus-eq.scd;
-// "Off" runs no synth at all. The selection and every module's settings are
-// kept per track, so switching modules and back restores what was set.
-~erroneusEqModuleList = [(id: \off, name: "Off", params: [], bands: [], switches: [])];
-~erroneusEqRegister = { |module|
-    var at = ~erroneusEqModuleList.detectIndex({ |m| m[\id] == module[\id] });
-    if(at.isNil, { ~erroneusEqModuleList = ~erroneusEqModuleList.add(module) }, {
-        ~erroneusEqModuleList[at] = module;
+// ---- Insert slots (filter, EQ) ----
+// Each track's chain is: track synth -> private stereo track bus -> filter
+// insert -> EQ insert -> output strip (level, limiter, meter, mute) -> mix bus.
+// An insert is a module synth that processes the track bus in place. Each slot
+// kind has its own module file (erroneus-filter.scd, erroneus-eq.scd) that
+// registers modules with ~erroneusInsertRegister; "Off" runs no synth at all.
+// The selection and every module's settings are kept per track and slot, so
+// switching modules and back restores what was set.
+//
+// A parameter is either stepped (steps: allowed values, ascending) or
+// continuous (spec: a ControlSpec giving range and warp). Continuous
+// parameters are the ones meant to become modulation destinations; the spec
+// is what maps a normalized modulation amount onto the parameter.
+~erroneusInsertOff = { (id: \off, name: "Off", params: [], bands: [], switches: []) };
+// Chain order: earlier slots process the track bus first.
+~erroneusInsertSlots = [
+    (kind: \filter, label: "Filter", file: "erroneus-filter.scd", defaultId: \multimode, modules: [~erroneusInsertOff.value]),
+    (kind: \eq, label: "EQ", file: "erroneus-eq.scd", defaultId: \eq550, modules: [~erroneusInsertOff.value])
+];
+~erroneusInsertKinds = ~erroneusInsertSlots.collect(_[\kind]);
+~erroneusInsertSlot = { |kind| ~erroneusInsertSlots.detect({ |s| s[\kind] == kind }) };
+~erroneusInsertRegister = { |kind, module|
+    var slot = ~erroneusInsertSlot.value(kind), at;
+    if(slot.isNil, { ("Unknown insert slot " ++ kind).warn }, {
+        at = slot[\modules].detectIndex({ |m| m[\id] == module[\id] });
+        if(at.isNil, { slot[\modules] = slot[\modules].add(module) }, { slot[\modules][at] = module });
     });
 };
-if(thisProcess.nowExecutingPath.notNil and: {
-    File.exists(thisProcess.nowExecutingPath.dirname +/+ "erroneus-eq.scd")
-}, {
-    thisProcess.interpreter.executeFile(thisProcess.nowExecutingPath.dirname +/+ "erroneus-eq.scd");
-}, {
-    "erroneus-eq.scd was not found beside erroneus-v0.scd; only EQ Off is available.".warn;
+~erroneusInsertSlots.do({ |slot|
+    var path = thisProcess.nowExecutingPath !? { |p| p.dirname +/+ slot[\file] };
+    if(path.notNil and: { File.exists(path) }, {
+        thisProcess.interpreter.executeFile(path);
+    }, {
+        (slot[\file] ++ " was not found beside erroneus-v0.scd; only " ++ slot[\label] ++ " Off is available.").warn;
+    });
 });
-~erroneusEqModule = { |id| ~erroneusEqModuleList.detect({ |m| m[\id] == id }) };
-~erroneusEqParamSpec = { |id, key|
-    (~erroneusEqModule.value(id) !? { |m| m[\params].detect({ |p| p[\key] == key }) })
+~erroneusInsertModules = { |kind| ~erroneusInsertSlot.value(kind) !? { |s| s[\modules] } ? [] };
+~erroneusInsertModule = { |kind, id| ~erroneusInsertModules.value(kind).detect({ |m| m[\id] == id }) };
+~erroneusInsertParamSpec = { |kind, id, key|
+    (~erroneusInsertModule.value(kind, id) !? { |m| m[\params].detect({ |p| p[\key] == key }) })
 };
-~erroneusEqDefaultModuleId = { if(~erroneusEqModule.value(\eq550).notNil, \eq550, \off) };
-// The allowed step nearest to value (the step itself, so includes/== work).
-~erroneusEqSnap = { |spec, value|
-    if(value.isNumber, { spec[\steps].minItem({ |s| (s - value).abs }) }, { spec[\default] })
+~erroneusInsertDefaultModuleId = { |kind|
+    var id = ~erroneusInsertSlot.value(kind) !? { |s| s[\defaultId] };
+    if(~erroneusInsertModule.value(kind, id).notNil, id, \off)
 };
-~erroneusEqModuleDefaults = { |id|
+// A stepped value snaps to the nearest allowed step (the step itself, so
+// includes/== work); a continuous one is clipped to its range.
+~erroneusInsertSnap = { |param, value|
+    if(value.isNumber.not, { param[\default] }, {
+        if(param[\steps].notNil, {
+            param[\steps].minItem({ |s| (s - value).abs })
+        }, {
+            param[\spec].constrain(value).asFloat
+        })
+    })
+};
+~erroneusInsertModuleDefaults = { |kind, id|
     var d = IdentityDictionary.new;
-    (~erroneusEqModule.value(id) !? { |m| m[\params] } ? []).do({ |p| d[p[\key]] = p[\default] });
+    (~erroneusInsertModule.value(kind, id) !? { |m| m[\params] } ? []).do({ |p| d[p[\key]] = p[\default] });
     d
 };
-~erroneusEqDefaultState = {
+~erroneusInsertDefaultState = { |kind|
     var settings = IdentityDictionary.new;
-    ~erroneusEqModuleList.do({ |m| settings[m[\id]] = ~erroneusEqModuleDefaults.value(m[\id]) });
-    (module: ~erroneusEqDefaultModuleId.value, settings: settings)
+    ~erroneusInsertModules.value(kind).do({ |m| settings[m[\id]] = ~erroneusInsertModuleDefaults.value(kind, m[\id]) });
+    (module: ~erroneusInsertDefaultModuleId.value(kind), settings: settings)
 };
-~erroneusEqStates = Array.fill(4, { ~erroneusEqDefaultState.value });
-~erroneusEqSynths = Array.fill(4, nil);
+// ~erroneusInsertStates[kind][track] -> (module: id, settings: { id: { key: value } })
+~erroneusInsertResetStates = {
+    ~erroneusInsertStates = IdentityDictionary.new;
+    ~erroneusInsertSynths = IdentityDictionary.new;
+    ~erroneusInsertKinds.do({ |kind|
+        ~erroneusInsertStates[kind] = Array.fill(4, { ~erroneusInsertDefaultState.value(kind) });
+        ~erroneusInsertSynths[kind] = Array.fill(4, nil);
+    });
+};
+~erroneusInsertResetStates.value;
 
-~erroneusEqNotify = {
-    if(~erroneusMainRefreshEq.notNil, { { ~erroneusMainRefreshEq.value; }.defer; });
+~erroneusInsertNotify = {
+    if(~erroneusMainRefreshInserts.notNil, { { ~erroneusMainRefreshInserts.value; }.defer; });
 };
 
-// Replace the track's insert synth with one for its current module. Runs only
-// with a live engine; the new synth goes straight after the track synth, so it
-// sits before that track's output strip.
-~erroneusEqRestartInsert = { |track|
-    var module, old, settings;
+// Replace the track's insert synth with one for the slot's current module.
+// Runs only with a live engine. The synth goes right after the nearest
+// running insert earlier in the chain, or after the track synth, so slots
+// stay in chain order before the track's output strip.
+~erroneusInsertRestart = { |kind, track|
+    var module, old, settings, before, target;
     if(~erroneusTrackBuses.notNil and: { ~erroneusTracks.notNil } and: { ~erroneusTracks[track].notNil }, {
-        module = ~erroneusEqModule.value(~erroneusEqStates[track][\module]);
-        settings = ~erroneusEqStates[track][\settings][module[\id]];
-        old = ~erroneusEqSynths[track];
+        module = ~erroneusInsertModule.value(kind, ~erroneusInsertStates[kind][track][\module]);
+        settings = ~erroneusInsertStates[kind][track][\settings][module[\id]];
+        old = ~erroneusInsertSynths[kind][track];
+        before = ~erroneusInsertKinds.copyRange(0, ~erroneusInsertKinds.indexOf(kind) - 1);
+        target = before.reverse.collect({ |k| ~erroneusInsertSynths[k][track] }).detect(_.notNil)
+            ? ~erroneusTracks[track];
         Server.default.makeBundle(nil, {
             if(old.notNil, { old.free; });
-            ~erroneusEqSynths[track] = module[\defName] !? { |defName|
-                Synth.after(~erroneusTracks[track], defName,
+            ~erroneusInsertSynths[kind][track] = module[\defName] !? { |defName|
+                Synth.after(target, defName,
                     [\bus, ~erroneusTrackBuses[track].index] ++ settings.asKeyValuePairs)
             };
         });
     });
 };
 
-~erroneusSetEqModule = { |track, id|
-    if(track.isInteger and: { track >= 0 and: { track < 4 } } and: { ~erroneusEqModule.value(id).notNil }, {
-        if(~erroneusEqStates[track][\module] != id, {
-            ~erroneusEqStates[track][\module] = id;
-            ~erroneusEqRestartInsert.value(track);
+~erroneusValidInsert = { |kind, track|
+    ~erroneusInsertKinds.includes(kind) and: { track.isInteger and: { track >= 0 and: { track < 4 } } }
+};
+
+~erroneusSetInsertModule = { |kind, track, id|
+    if(~erroneusValidInsert.value(kind, track) and: { ~erroneusInsertModule.value(kind, id).notNil }, {
+        if(~erroneusInsertStates[kind][track][\module] != id, {
+            ~erroneusInsertStates[kind][track][\module] = id;
+            ~erroneusInsertRestart.value(kind, track);
         });
-        ~erroneusEqNotify.value;
+        ~erroneusInsertNotify.value;
     }, {
-        ("Choose track 0-3 and an EQ module: " ++ ~erroneusEqModuleList.collect(_[\id])).warn;
+        ("Choose track 0-3 and a " ++ kind ++ " module: " ++ ~erroneusInsertModules.value(kind).collect(_[\id])).warn;
     });
 };
 
-// Set one parameter of a module (the track's current module by default). The
-// value snaps to the nearest step. Another module's settings are stored for
-// when it is selected.
-~erroneusSetEqParam = { |track, key, value, id|
+// Set one parameter of a module (the slot's current module by default). The
+// value snaps to a step or clips to the range. Another module's settings are
+// stored for when it is selected.
+~erroneusSetInsertParam = { |kind, track, key, value, id|
     var spec;
-    id = id ? (~erroneusEqStates !? { |a| a[track] !? { |s| s[\module] } });
-    spec = ~erroneusEqParamSpec.value(id, key);
-    if(track.isInteger and: { track >= 0 and: { track < 4 } } and: { spec.notNil }, {
-        value = ~erroneusEqSnap.value(spec, value);
-        ~erroneusEqStates[track][\settings][id][key] = value;
-        if(id == ~erroneusEqStates[track][\module], {
-            ~erroneusEqSynths[track] !? { |synth| synth.set(key, value) };
+    if(~erroneusValidInsert.value(kind, track), {
+        id = id ? ~erroneusInsertStates[kind][track][\module];
+        spec = ~erroneusInsertParamSpec.value(kind, id, key);
+    });
+    if(spec.notNil, {
+        value = ~erroneusInsertSnap.value(spec, value);
+        ~erroneusInsertStates[kind][track][\settings][id][key] = value;
+        if(id == ~erroneusInsertStates[kind][track][\module], {
+            ~erroneusInsertSynths[kind][track] !? { |synth| synth.set(key, value) };
         });
-        ~erroneusEqNotify.value;
+        ~erroneusInsertNotify.value;
     }, {
-        ("Unknown EQ parameter " ++ key ++ " for module " ++ id ++ " on track " ++ track).warn;
+        ("Unknown " ++ kind ++ " parameter " ++ key ++ " for module " ++ id ++ " on track " ++ track).warn;
     });
 };
 
-// Back to the default module with every module flat.
-~erroneusResetEq = { |track|
-    ~erroneusEqStates[track] = ~erroneusEqDefaultState.value;
-    ~erroneusEqRestartInsert.value(track);
-    ~erroneusEqNotify.value;
+// Back to the slot's default module with every module at its defaults.
+~erroneusResetInsert = { |kind, track|
+    if(~erroneusValidInsert.value(kind, track), {
+        ~erroneusInsertStates[kind][track] = ~erroneusInsertDefaultState.value(kind);
+        ~erroneusInsertRestart.value(kind, track);
+        ~erroneusInsertNotify.value;
+    });
 };
+
+// Shorthands per slot.
+~erroneusSetEqModule = { |track, id| ~erroneusSetInsertModule.value(\eq, track, id) };
+~erroneusSetEqParam = { |track, key, value, id| ~erroneusSetInsertParam.value(\eq, track, key, value, id) };
+~erroneusResetEq = { |track| ~erroneusResetInsert.value(\eq, track) };
+~erroneusSetFilterModule = { |track, id| ~erroneusSetInsertModule.value(\filter, track, id) };
+~erroneusSetFilterParam = { |track, key, value, id| ~erroneusSetInsertParam.value(\filter, track, key, value, id) };
+~erroneusResetFilter = { |track| ~erroneusResetInsert.value(\filter, track) };
 
 // Loop lengths divide the master 64-beat cycle exactly.
 ~erroneusLoopBeats = [0.25, 0.5, 1, 2, 4, 8, 16, 32, 64];
@@ -1213,7 +1268,7 @@ if(thisProcess.nowExecutingPath.notNil and: {
     });
     ~erroneusClock = nil;
     ~erroneusTrackOuts = nil;
-    ~erroneusEqSynths = Array.fill(4, nil);
+    ~erroneusInsertKinds.do({ |kind| ~erroneusInsertSynths[kind] = Array.fill(4, nil) });
     if(~erroneusTrackBuses.notNil, {
         ~erroneusTrackBuses.do(_.free);
         ~erroneusTrackBuses = nil;
@@ -1289,7 +1344,7 @@ if(thisProcess.nowExecutingPath.notNil and: {
         ~erroneusMakeMetronomeDef.value.add;
         ~erroneusMakeTrackDef.value.add;
         ~erroneusMakeTrackOutDef.value.add;
-        ~erroneusEqModuleList.do({ |m| m[\makeDef] !? { |make| make.value.add } });
+        ~erroneusInsertSlots.do({ |slot| slot[\modules].do({ |m| m[\makeDef] !? { |make| make.value.add } }) });
         ~erroneusMakeMasterDef.value.add;
         Routine({
             s.sync;
@@ -1314,7 +1369,7 @@ if(thisProcess.nowExecutingPath.notNil and: {
 
             // A new session starts every track from its defaults.
             ~erroneusTrackParams = Array.fill(4, { |i| ~erroneusDefaultParams.value(i) });
-            ~erroneusEqStates = Array.fill(4, { ~erroneusEqDefaultState.value });
+            ~erroneusInsertResetStates.value;
             ~erroneusMetronomeLevel = 0;
             ~erroneusTrackBuses = Array.fill(4, { Bus.audio(s, 2) });
             ~erroneusClockPhaseBus = Bus.audio(s, 5);
@@ -1340,7 +1395,7 @@ if(thisProcess.nowExecutingPath.notNil and: {
                     \regionCumBuf, ~erroneusRegionCumBuffers[i].bufnum
                 ] ++ ~erroneusTrackParams[i].asKeyValuePairs)
             });
-            // Strips after every track; each EQ insert goes right after its track.
+            // Strips after every track; each track's inserts go right after it.
             ~erroneusTrackOuts = Array.fill(4, { |i|
                 Synth.tail(~erroneusGroup, \erroneusTrackOut, [
                     \in, ~erroneusTrackBuses[i].index,
@@ -1349,7 +1404,7 @@ if(thisProcess.nowExecutingPath.notNil and: {
                     \amp, ~erroneusTrackParams[i][\amp]
                 ])
             });
-            4.do({ |i| ~erroneusEqRestartInsert.value(i); });
+            ~erroneusInsertKinds.do({ |kind| 4.do({ |i| ~erroneusInsertRestart.value(kind, i); }) });
 
             ~erroneusMetronome = Synth.tail(~erroneusGroup, \erroneusMetronome, [
                 \phaseBus, ~erroneusClockPhaseBus.index,
@@ -1402,6 +1457,8 @@ if(~erroneusCompileOnly != true, { ~erroneusStart.value; });
 // 4.do({ |i| ~erroneusSetParam.value(i, \amp, 0.07); });
 // ~erroneusSetEqParam.value(0, \lmfGain, 4);  // track 1: +4 dB at the LMF frequency
 // ~erroneusSetEqModule.value(0, \off);         // track 1: EQ slot empty
+// ~erroneusSetFilterParam.value(0, \cutoff, 800); // track 1: filter cutoff at 800 Hz
+// ~erroneusSetFilterModule.value(0, \ladder);   // track 1: ladder filter model
 // Four independent modulators per track, depth = 0 until enabled.
 // ~erroneusTracks[0].set(\mod1Wave, 0, \mod1Target, 1, \mod1Rate, 0.2, \mod1Depth, 0.5);
 // ~erroneusSetTempo.value(128); // Global internal transport: 30-300 BPM.
