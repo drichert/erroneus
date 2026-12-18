@@ -38,77 +38,40 @@
 };
 ~erroneusEnvValue = { |track, env, field| ~erroneusTrackParams[track][~erroneusEnvParamName.value(env, field)] };
 
-~erroneusModDefaultStates = {
-    Array.fill(4, {
-        Array.fill(4, { |index|
-            var values;
-            values = IdentityDictionary.new;
-            values[\wave] = [0, 2, 3, 4][index];
-            values[\target] = 0;
-            values[\rate] = [0.12, 0.30, 0.60, 1.00][index];
-            values[\depth] = 0.0;
-            values
-        })
-    })
+// The window shows the shared selected track (~erroneusSelectedTrack); its
+// track menu selects that track for every window and controller.
+// Values come from the engine store and changes go through the dispatcher.
+~erroneusModSet = { |key, value|
+    ~erroneusDispatch.value(\set, [\selected, key, value], \modPanel);
 };
-
-if(~erroneusModStates.isNil, {
-    ~erroneusModStates = ~erroneusModDefaultStates.value;
-});
-
-~erroneusModControlName = { |slot, key|
-    var suffix;
-    suffix = switch(key,
-        \wave, { "Wave" },
-        \target, { "Target" },
-        \rate, { "Rate" },
-        \depth, { "Depth" }
-    );
-    ("mod" ++ (slot + 1).asString ++ suffix).asSymbol
+~erroneusModUpdate = { |slot, field, value|
+    ~erroneusModSet.value(~erroneusModParamName.value(slot, field), value);
 };
-
-~erroneusModUpdate = { |slot, key, value|
-    var track;
-    track = ~erroneusModSelectedTrack;
-    ~erroneusModStates[track][slot][key] = value;
-    ~erroneusSetParam.value(track, ~erroneusModControlName.value(slot, key), value);
-};
-
-~erroneusModSendTrack = { |track|
-    4.do({ |slot|
-        [\wave, \target, \rate, \depth].do({ |key|
-            ~erroneusSetParam.value(track,
-                ~erroneusModControlName.value(slot, key),
-                ~erroneusModStates[track][slot][key]
-            );
-        });
-    });
-};
+~erroneusModValue = { |slot, field| ~erroneusGet.value(~erroneusModParamName.value(slot, field), \selected) };
+~erroneusModRateSpec = ~erroneusParamControlSpec.value(~erroneusParams[\mod1Rate]);
 
 ~erroneusModRefresh = {
-    var states;
-    states = ~erroneusModStates[~erroneusModSelectedTrack];
+    ~erroneusModTrackMenu !? { |menu| menu.value_(~erroneusSelectedTrack) };
     ~erroneusModEnvRefresh.value;
     ~erroneusModRangeBoxes !? { |boxes|
         boxes.do({ |box, i|
-            box.value_(~erroneusTrackParams[~erroneusModSelectedTrack][~erroneusModRangeName.value(i + 1)]);
+            box.value_(~erroneusGet.value(~erroneusModRangeName.value(i + 1), \selected));
         });
     };
     ~erroneusModRows.do({ |row, slot|
-        var state;
-        state = states[slot];
+        var get = { |field| ~erroneusModValue.value(slot, field) };
         // value_ intentionally does not call the corresponding action.
-        row[0].value_(state[\wave]);
-        row[1].value_(state[\target]);
-        row[2].value_(row[3].unmap(state[\rate]).clip(0, 1));
-        row[4].string_(state[\rate].round(0.001).asString ++ " Hz");
-        row[5].value_(state[\depth]);
-        row[6].string_(state[\depth].round(0.01).asString);
+        row[0].value_(get.(\wave));
+        row[1].value_(get.(\target));
+        row[2].value_(row[3].unmap(get.(\rate)).clip(0, 1));
+        row[4].string_(get.(\rate).round(0.001).asString ++ " Hz");
+        row[5].value_(get.(\depth));
+        row[6].string_(get.(\depth).round(0.01).asString);
     });
 };
 
 ~erroneusModEnvRefresh = {
-    var track = ~erroneusModSelectedTrack;
+    var track = ~erroneusSelectedTrack;
     ~erroneusModEnvRows !? { |rows|
         rows.do({ |row, env|
             var get = { |field| ~erroneusEnvValue.value(track, env, field) };
@@ -137,7 +100,7 @@ if(~erroneusModStates.isNil, {
 // Shown only while the transport is paused, since paused clock triggers
 // otherwise look like broken envelopes.
 ~erroneusModRefreshTransport = {
-    ~erroneusModPausedNote !? { |text| text.visible_(~erroneusClockRunning == 0) };
+    ~erroneusModPausedNote !? { |text| text.visible_(~erroneusGet.value(\running) == 0) };
 };
 
 ~erroneusOpenModGUI = {
@@ -150,9 +113,8 @@ if(~erroneusModStates.isNil, {
         if(~erroneusModWindow.notNil, {
             ~erroneusModWindow.front;
         }, {
-            ~erroneusModSelectedTrack = 0;
             rows = List.new;
-            rateSpec = ControlSpec.new(0.03, 12, \exp);
+            rateSpec = ~erroneusModRateSpec;
 
             window = Window(
                 "Erroneus | Modulation Lab",
@@ -175,34 +137,28 @@ if(~erroneusModStates.isNil, {
             trackSelector.items_([
                 "Track 1", "Track 2", "Track 3", "Track 4"
             ]);
-            trackSelector.value_(0);
+            trackSelector.value_(~erroneusSelectedTrack);
+            ~erroneusModTrackMenu = trackSelector;
 
             disableButton = Button(window, Rect(548, 49, 131, 24));
             disableButton.states_([["Disable track"]]);
             disableButton.action_({
-                var t;
-                t = ~erroneusModSelectedTrack;
                 4.do({ |i|
-                    ~erroneusModStates[t][i][\depth] = 0;
-                    ~erroneusSetParam.value(t,
-                        ~erroneusModControlName.value(i, \depth), 0
-                    );
-                    ~erroneusSetEnvParam.value(t, i, \depth, 0);
+                    ~erroneusModUpdate.value(i, \depth, 0);
+                    ~erroneusModSet.value(~erroneusEnvParamName.value(i, \depth), 0);
                 });
-                ~erroneusModRefresh.value;
             });
 
             resetButton = Button(window, Rect(691, 49, 182, 24));
             resetButton.states_([["Reset track modulation"]]);
+            // Modulators, envelopes and ranges of the selected track back to their defaults.
             resetButton.action_({
-                var defaults, t;
-                t = ~erroneusModSelectedTrack;
-                defaults = ~erroneusModDefaultStates.value;
-                ~erroneusModStates[t] = defaults[t];
-                ~erroneusModSendTrack.value(t);
-                4.do({ |env| ~erroneusResetEnv.value(t, env) });
-                ~erroneusResetModRanges.value(t);
-                ~erroneusModRefresh.value;
+                var defaultKeys = 4.collect({ |slot|
+                    [\wave, \target, \rate, \depth].collect({ |f| ~erroneusModParamName.value(slot, f) })
+                }).flatten
+                    ++ 4.collect({ |env| ~erroneusEnvParamFields.collect({ |f| ~erroneusEnvParamName.value(env, f) }) }).flatten
+                    ++ ~erroneusModDestinations.collect({ |d, i| ~erroneusModRangeName.value(i + 1) });
+                defaultKeys.do({ |key| ~erroneusModSet.value(key, ~erroneusParamDefault.value(key, \selected)) });
             });
 
             StaticText(window, Rect(16, 89, 70, 20)).string_("Slot");
@@ -268,7 +224,7 @@ if(~erroneusModStates.isNil, {
             envRowBuilder = { |env|
                 var y, row, set, x;
                 y = envTop + (env * 84);
-                set = { |field, value| ~erroneusSetEnvParam.value(~erroneusModSelectedTrack, env, field, value) };
+                set = { |field, value| ~erroneusModSet.value(~erroneusEnvParamName.value(env, field), value) };
                 row = ();
                 StaticText(window, Rect(19, y, 65, 24)).string_("ENV " ++ (env + 1).asString);
                 row[\target] = PopUpMenu(window, Rect(92, y, 146, 26))
@@ -288,7 +244,7 @@ if(~erroneusModStates.isNil, {
                 row[\rateLabel] = StaticText(window, Rect(654, y, 64, 24));
                 row[\sync] = Button(window, Rect(726, y, 147, 26))
                     .states_([["Times: seconds"], ["Times: beats (sync)"]])
-                    .action_({ |w| ~erroneusSetEnvSync.value(~erroneusModSelectedTrack, env, w.value) });
+                    .action_({ |w| set.(\sync, w.value) });
                 row[\times] = ();
                 x = 92;
                 ~erroneusEnvShapeNames.pairsDo({ |field, name|
@@ -300,7 +256,7 @@ if(~erroneusModStates.isNil, {
                             set.(\sustain, w.value.round(0.01));
                         }, {
                             set.(field, ~erroneusEnvSliderToTime.value(w.value,
-                                ~erroneusEnvValue.value(~erroneusModSelectedTrack, env, \sync)));
+                                ~erroneusEnvValue.value(~erroneusSelectedTrack, env, \sync)));
                         });
                     });
                     row[\times][field] = [slider, StaticText(window, Rect(x + 56, y + 52, 80, 18)).align_(\center)];
@@ -324,7 +280,7 @@ if(~erroneusModStates.isNil, {
                     .clipLo_(d[\lo]).clipHi_(d[\hi])
                     .step_(d[\step]).scroll_step_(d[\step])
                     .decimals_(if(d[\step] < 0.1, 2, if(d[\step] < 1, 1, 0)))
-                    .action_({ |w| ~erroneusSetModRange.value(~erroneusModSelectedTrack, i + 1, w.value) });
+                    .action_({ |w| ~erroneusModSet.value(~erroneusModRangeName.value(i + 1), w.value) });
             });
 
             note = StaticText(window, Rect(18, 786, 846, 90));
@@ -337,12 +293,22 @@ if(~erroneusModStates.isNil, {
                 "Modulation runs in the server; the GUI only configures it."
             );
 
-            trackSelector.action_({ |widget|
-                ~erroneusModSelectedTrack = widget.value;
-                ~erroneusModRefresh.value;
-            });
+            trackSelector.action_({ |widget| ~erroneusDispatch.value(\selectTrack, [widget.value], \modPanel) });
 
+            ~erroneusSubscribe.value(\modPanel, {
+                ~erroneusRefreshLater.value(\modPanel, {
+                    if(~erroneusModWindow.notNil, {
+                        ~erroneusModRefresh.value;
+                        ~erroneusModRefreshTransport.value;
+                    });
+                });
+            });
+            window.view.keyDownAction_({ |view, char, mods, unicode, keycode, key|
+                if(~erroneusPerformanceKey.value(char, mods, unicode, key, \keyboard), { true }, { nil })
+            });
             window.onClose_({
+                ~erroneusUnsubscribe.value(\modPanel);
+                ~erroneusModTrackMenu = nil;
                 ~erroneusModWindow = nil;
                 ~erroneusModRows = nil;
                 ~erroneusModEnvRows = nil;

@@ -146,6 +146,34 @@ try({
     if(~erroneusGet.value(\filter, 1) != \multimode or: { ~erroneusGet.value('filter.cutoff', 1) != 20000 }, { fail.("reset track inserts") });
     if(~erroneusGet.value(\mod1Depth, 1) != 0.7, { fail.("reset track must keep modulators") });
 
+    // Onset snap belongs to the engine: stored position stays raw.
+    ~erroneusDispatch.value(\set, [3, \snap, 1], \test);
+    if(~erroneusSnapOnsets[3].not or: { ~erroneusGet.value(\snap, 3) != 1 }, { fail.("snap on") });
+    ~erroneusDispatch.value(\set, [3, \position, 0.42], \test);
+    if(~erroneusGet.value(\position, 3) != 0.42, { fail.("position must be stored raw") });
+    ~erroneusDispatch.value(\set, [3, \snap, false], \test);
+    if(~erroneusSnapOnsets[3], { fail.("snap off") });
+
+    // Performance keys.
+    4.do({ |t| ~erroneusSetTrackMute.value(t, 0) });
+    ~erroneusSetClockRunning.value(1);
+    heard.clear;
+    if(~erroneusPerformanceKey.value($2, 0, 50, 50).not or: { ~erroneusSelectedTrack != 1 }, { fail.("key 2 selects track 2") });
+    expect.("key", \selectedTrack, nil, 1, \keyboard);
+    ~erroneusPerformanceKey.value($M, 0, 77, 77);
+    if(~erroneusTrackMutes != [0, 1, 0, 0], { fail.("M mutes the selected track") });
+    ~erroneusPerformanceKey.value($m, 0, 109, 77);
+    if(~erroneusTrackMutes != [0, 0, 0, 0], { fail.("M again unmutes it") });
+    ~erroneusPerformanceKey.value($p, 0, 112, 80);
+    if(~erroneusClockRunning != 0, { fail.("P pauses") });
+    ~erroneusPerformanceKey.value($p, 0, 112, 80);
+    if(~erroneusClockRunning != 1, { fail.("P resumes") });
+    if(~erroneusPerformanceKey.value($3, ~erroneusCommandModifiers, 51, 51) or: { ~erroneusSelectedTrack != 1 }, {
+        fail.("modified keys are not performance keys") });
+    if(~erroneusPerformanceKey.value($x, 0, 120, 88), { fail.("x is not a performance key") });
+    ~erroneusPerformanceKey.value(27.asAscii, 0, 27, 16777216);
+    if(~erroneusTrackMutes != [1, 1, 1, 1] or: { ~erroneusClockRunning != 0 }, { fail.("Esc panics") });
+
     "ERRONEUS_CONTROL_TEST_OK".postln;
 }, { |e| e.errorString.postln; e.dumpBackTrace; "ERROR: control test failed".postln; });
 0.exit;

@@ -24,7 +24,6 @@ jobs:
           grep -q "ERRONEUS_COMPILE_OK" /tmp/erroneus-sc-compile.log
           grep -q "ERRONEUS_CLOCK_COMPILE_OK" /tmp/erroneus-sc-compile.log
           grep -q "ERRONEUS_CLOCK_REFERENCE_OK" /tmp/erroneus-sc-compile.log
-          grep -q "ERRONEUS_GUI_COMPILE_OK" /tmp/erroneus-sc-compile.log
           grep -q "ERRONEUS_MAIN_GUI_COMPILE_OK" /tmp/erroneus-sc-compile.log
           grep -q "ERRONEUS_MOD_COMPILE_OK" /tmp/erroneus-sc-compile.log
           grep -q "ERRONEUS_SAMPLE_COMPILE_OK" /tmp/erroneus-sc-compile.log

@@ -562,7 +562,6 @@
 ~erroneusProjectRefreshPanels = {
     {
         if(~erroneusMainWindow.notNil, { ~erroneusMainRefresh.value; ~erroneusMainRefreshTransport.value; });
-        if(~erroneusGuiWindow.notNil, { ~erroneusGuiRefresh.value; ~erroneusGuiRefreshTransport.value; });
         if(~erroneusModWindow.notNil, { ~erroneusModRefresh.value; });
         if(~erroneusSeqGuiRefresh.notNil, { ~erroneusSeqGuiRefresh.value; });
         if(~erroneusMainRefreshTitle.notNil, { ~erroneusMainRefreshTitle.value; });
@@ -571,24 +570,18 @@
 };
 
 // Settings that need no sample: parameters, modulators, mute, grain sync,
-// playback mode/rate/fades. Panel caches are updated so open windows agree.
+// playback mode/rate/fades. Open windows follow through change notifications.
 ~erroneusProjectApplyTrackSettings = { |t, track|
     var pb = track[\playback];
     ~erroneusParamKeys.do({ |k| ~erroneusSetParam.value(t, k, track[\params][k]); });
     track[\mods].do({ |m, slot|
         ~erroneusModParamFields.do({ |f| ~erroneusSetParam.value(t, ~erroneusModParamName.value(slot, f), m[f]); });
-        if(~erroneusModStates.notNil, {
-            [\wave, \target, \rate, \depth].do({ |f| ~erroneusModStates[t][slot][f] = m[f]; });
-        });
     });
     ~erroneusModDestinations.do({ |d, i|
         ~erroneusSetParam.value(t, ~erroneusModRangeName.value(i + 1), track[\modRanges][d[\key]]);
     });
     track[\envs].do({ |e, env|
         ~erroneusEnvParamFields.do({ |f| ~erroneusSetParam.value(t, ~erroneusEnvParamName.value(env, f), e[f]); });
-    });
-    [~erroneusMainValues, ~erroneusGuiValues].do({ |cache|
-        if(cache.notNil, { ~erroneusParamKeys.do({ |k| cache[t][k] = track[\params][k]; }); });
     });
     ~erroneusInsertKinds.do({ |kind|
         track[kind][\settings].keysValuesDo({ |id, values|
@@ -601,8 +594,7 @@
     ~erroneusSetSamplePlayback.value(t, ~erroneusProjectModeNames.indexOf(pb[\mode]), pb[\beats]);
     ~erroneusSetDirectRate.value(t, pb[\rate]);
     ~erroneusSetEdgeFade.value(t, pb[\fadeInMs], pb[\fadeOutMs]);
-    if(~erroneusSnapOnsets.isNil, { ~erroneusSnapOnsets = Array.fill(4, false); });
-    ~erroneusSnapOnsets[t] = pb[\snapToOnsets];
+    ~erroneusSetSnapOnsets.value(t, pb[\snapToOnsets]);
 };
 
 // ---- Save and load -----------------------------------------------------------------------
@@ -774,7 +766,7 @@
                             });
                             ~erroneusProjectRestoreSets.value(entry, track[\selectionSets]);
                             ~erroneusRegionPush.value(t);
-                            if(track[\playback][\snapToOnsets] and: { ~erroneusApplySnap.notNil } and: { ~erroneusMainValues.notNil }, {
+                            if(track[\playback][\snapToOnsets], {
                                 ~erroneusApplySnap.value(t);
                             });
                             if(track[\sequence].notNil, {

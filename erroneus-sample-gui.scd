@@ -358,6 +358,11 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
 ~erroneusRateSpec = ControlSpec(-2, 2, \lin, 0.01);
 ~erroneusRateLabel = { |rate| rate.round(0.01).asStringPrec(3) ++ "x" };
 
+// Changes go through the dispatcher; the engine setters refresh this window.
+~erroneusSampleSet = { |track, key, value|
+    ~erroneusDispatch.value(\set, [track, key, value], \samplePanel);
+};
+
 ~erroneusSampleRefresh = {
     if(~erroneusWaveformSync.notNil and: { ~erroneusWaveformViews.notNil }, {
         ~erroneusWaveformSync.value;
@@ -373,7 +378,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 ~erroneusSampleStatus[index]
             }, { "Start the audio engine" });
             label.string_(status);
-            if(~erroneusSampleSnapButtons.notNil and: { ~erroneusSnapOnsets.notNil }, {
+            if(~erroneusSampleSnapButtons.notNil, {
                 ~erroneusSampleSnapButtons[index].value_(~erroneusSnapOnsets[index].binaryValue);
             });
             if(~erroneusPlaybackModes.notNil and: { ~erroneusSamplePlaybackMenus.notNil }, {
@@ -481,10 +486,10 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 ~erroneusSamplePlaybackMenus[index] = playbackMenu;
                 ~erroneusSampleBeatMenus[index] = beatMenu;
                 playbackMenu.action_({
-                    ~erroneusSetSamplePlayback.value(index, ~erroneusPlaybackMenuModes[playbackMenu.value], ~erroneusLoopBeats[beatMenu.value]);
+                    ~erroneusSampleSet.value(index, \playbackMode, ~erroneusPlaybackMenuModes[playbackMenu.value]);
                 });
                 beatMenu.action_({
-                    ~erroneusSetSamplePlayback.value(index, ~erroneusPlaybackMenuModes[playbackMenu.value], ~erroneusLoopBeats[beatMenu.value]);
+                    ~erroneusSampleSet.value(index, \playbackBeats, ~erroneusLoopBeats[beatMenu.value]);
                 });
 
                 StaticText(window, Rect(385, y + 34, 80, 25)).string_("Onset sens.");
@@ -504,11 +509,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                     .states_([["Snap off"], ["Snap on"]])
                     .value_(if(~erroneusSnapOnsets.notNil, { ~erroneusSnapOnsets[index].binaryValue }, 0))
                     .toolTip_("Snap Position, Position drift and playback start to onsets")
-                    .action_({ |button|
-                        if(~erroneusSnapOnsets.isNil, { ~erroneusSnapOnsets = Array.fill(4, false); });
-                        ~erroneusSnapOnsets[index] = button.value == 1;
-                        if(~erroneusApplySnap.notNil, { ~erroneusApplySnap.value(index); });
-                    });
+                    .action_({ |button| ~erroneusSampleSet.value(index, \snap, button.value) });
                 Button(window, Rect(602, y + 34, 80, 25))
                     .states_([["Select all"]])
                     .action_({
@@ -579,7 +580,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                     .action_({ |slider|
                         var rate = ~erroneusRateSpec.map(slider.value);
                         ~erroneusSampleRateLabels[index].string_(~erroneusRateLabel.value(rate));
-                        ~erroneusSetDirectRate.value(index, rate);
+                        ~erroneusSampleSet.value(index, \directRate, rate);
                     });
                 [["1", 1, "Forward at native speed"], ["-1", -1, "Reverse at native speed"]].do({ |spec, k|
                     Button(window, Rect(424 + (k * 34), y + 64, 30, 24))
@@ -599,9 +600,9 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                         .value_(~erroneusFadeSpec.unmap(2))
                         .toolTip_(spec[2])
                         .action_({
-                            var ms = 2.collect({ |j| ~erroneusFadeSpec.map(~erroneusSampleFadeSliders[index][j].value) });
-                            ~erroneusSampleFadeLabels[index][k].string_(~erroneusFadeLabel.value(ms[k]));
-                            ~erroneusSetEdgeFade.value(index, ms[0], ms[1]);
+                            var ms = ~erroneusFadeSpec.map(~erroneusSampleFadeSliders[index][k].value);
+                            ~erroneusSampleFadeLabels[index][k].string_(~erroneusFadeLabel.value(ms));
+                            ~erroneusSampleSet.value(index, [\fadeInMs, \fadeOutMs][k], ms);
                         });
                 });
                 // Selection sets: save the selection, recall it, and morph
@@ -695,10 +696,10 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             ~erroneusSampleClickButton = Button(window, Rect(230, 12, 100, 27))
                 .states_([["Click off"], ["Click on"]])
                 .value_(((~erroneusMetronomeLevel ? 0) > 0).binaryValue)
-                .action_({ |button| ~erroneusSetMetronome.value(button.value * 0.07); });
+                .action_({ |button| ~erroneusSampleSet.value(nil, \metronome, button.value * 0.07); });
             Button(window, Rect(336, 12, 100, 27))
                 .states_([["Reset clock"]])
-                .action_({ ~erroneusResetClock.value; });
+                .action_({ ~erroneusDispatch.value(\resetClock, [], \samplePanel); });
             Button(window, Rect(442, 12, 160, 27))
                 .states_([["Launch loaded stems"]])
                 .action_({ ~erroneusLaunchStems.value; });
@@ -718,6 +719,9 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 ~erroneusSubscribePlayheads.value(\sampleWaveforms, { |index|
                     if(~erroneusWaveformViews.notNil, { ~erroneusWaveformViews[index].refresh; });
                 });
+            });
+            window.view.keyDownAction_({ |view, char, mods, unicode, keycode, key|
+                if(~erroneusPerformanceKey.value(char, mods, unicode, key, \keyboard), { true }, { nil })
             });
             window.onClose_({
                 if(~erroneusUnsubscribePlayheads.notNil, { ~erroneusUnsubscribePlayheads.value(\sampleWaveforms); });

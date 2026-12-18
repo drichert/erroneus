@@ -31,10 +31,10 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
     [\pitchRandom, "Pitch random",  ControlSpec(0, 1, \lin), 0]
 ];
 
-~erroneusSeqGuiTrack = ~erroneusSeqGuiTrack ? 0;
+// The window shows the shared selected track (~erroneusSelectedTrack).
 ~erroneusSeqGuiSelected = nil;
 
-~erroneusSeqGuiSeq = { ~erroneusSeqFor.value(~erroneusSeqGuiTrack) };
+~erroneusSeqGuiSeq = { ~erroneusSeqFor.value(~erroneusSelectedTrack) };
 
 ~erroneusSeqGuiStep = { |seq|
     var id;
@@ -61,7 +61,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
 // Region number (1-based, file order) for a step, or nil if the analysis is gone.
 ~erroneusSeqGuiRegionNumber = { |step|
     var entry;
-    entry = if(~erroneusWaveforms.notNil, { ~erroneusWaveforms[~erroneusSeqGuiTrack] }, { nil });
+    entry = if(~erroneusWaveforms.notNil, { ~erroneusWaveforms[~erroneusSelectedTrack] }, { nil });
     if(entry.notNil and: { entry[\status] == \ready }, {
         ~erroneusWaveformRegionAt.value(entry, step[\span][0]) + 1
     }, { nil })
@@ -71,7 +71,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
 // this track's sequence or the report is stale (engine stopped, sample replaced).
 ~erroneusSeqGuiPlayingSlot = {
     var ph, seq;
-    ph = if(~erroneusPlayheadValues.notNil, { ~erroneusPlayheadValues[~erroneusSeqGuiTrack] }, { nil });
+    ph = if(~erroneusPlayheadValues.notNil, { ~erroneusPlayheadValues[~erroneusSelectedTrack] }, { nil });
     if(ph.notNil and: { ph[6] > 0.5 } and: { (SystemClock.seconds - ph[7]) < 0.3 }, {
         seq = ~erroneusSeqGuiSeq.value;
         (ph[5] / (1 / seq[\stepDiv])).floor.asInteger.clip(0, ~erroneusSeqActiveLength.value(seq) - 1)
@@ -176,7 +176,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
         step = ~erroneusSeqGuiStep.value(seq);
         if(step.isNil, { ~erroneusSeqGuiSelected = nil; });
         stepIndex = ~erroneusSeqGuiStepDivs.indexOf(seq[\stepDiv]);
-        ~erroneusSeqGuiTrackMenu.value_(~erroneusSeqGuiTrack);
+        ~erroneusSeqGuiTrackMenu.value_(~erroneusSelectedTrack);
         ~erroneusSeqGuiPlayButton.value_(seq[\playing].notNil.if({ seq[\playing].binaryValue }, { 0 }));
         ~erroneusSeqGuiStepMenu.value_(stepIndex ? 2);
         ~erroneusSeqGuiAutoButton.value_(seq[\autoLength].binaryValue);
@@ -241,17 +241,13 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             StaticText(window, Rect(18, 46, 42, 24)).string_("Track");
             ~erroneusSeqGuiTrackMenu = PopUpMenu(window, Rect(62, 46, 90, 24))
                 .items_(["Track 1", "Track 2", "Track 3", "Track 4"])
-                .action_({ |m|
-                    ~erroneusSeqGuiTrack = m.value;
-                    ~erroneusSeqGuiSelected = nil;
-                    ~erroneusSeqGuiRefresh.value;
-                });
+                .action_({ |m| ~erroneusDispatch.value(\selectTrack, [m.value], \seqPanel) });
             ~erroneusSeqGuiPlayButton = Button(window, Rect(164, 44, 130, 28))
                 .states_([["Sequence off"], ["Sequence on", Color.white, Color.new255(40, 130, 70)]])
                 .toolTip_("Play this track's sequence instead of free playback")
                 .action_({ |b|
                     var ok;
-                    ok = ~erroneusSeqSetPlaying.value(~erroneusSeqGuiTrack, b.value == 1);
+                    ok = ~erroneusSeqSetPlaying.value(~erroneusSelectedTrack, b.value == 1);
                     if(ok.not, { b.value_(0); });
                 });
             StaticText(window, Rect(306, 46, 80, 24)).string_("Step length");
@@ -450,6 +446,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 var seq;
                 seq = ~erroneusSeqGuiSeq.value;
                 case
+                { ~erroneusPerformanceKey.value(char, mods, unicode, key, \keyboard) } { true }
                 { (unicode == 127) or: { unicode == 8 } or: { key == 16777223 } or: { key == 16777219 } } {
                     if(~erroneusSeqGuiStep.value(seq).notNil, {
                         ~erroneusSeqGuiEdit.value({ |q|
@@ -467,7 +464,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             if(~erroneusSubscribePlayheads.notNil, {
                 ~erroneusSubscribePlayheads.value(\sequencerStrip, { |index|
                     var slot;
-                    if(index == ~erroneusSeqGuiTrack and: { ~erroneusSeqGuiStrip.notNil }, {
+                    if(index == ~erroneusSelectedTrack and: { ~erroneusSeqGuiStrip.notNil }, {
                         slot = ~erroneusSeqGuiPlayingSlot.value;
                         if(slot != ~erroneusSeqGuiLastSlot, {
                             ~erroneusSeqGuiLastSlot = slot;
@@ -476,7 +473,15 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                     });
                 });
             });
+            // Follow the shared track selection.
+            ~erroneusSubscribe.value(\seqPanel, { |key|
+                if(key == \selectedTrack, {
+                    ~erroneusSeqGuiSelected = nil;
+                    ~erroneusRefreshLater.value(\seqPanel, { ~erroneusSeqGuiRefresh.value });
+                });
+            });
             window.onClose_({
+                ~erroneusUnsubscribe.value(\seqPanel);
                 if(~erroneusUnsubscribePlayheads.notNil, { ~erroneusUnsubscribePlayheads.value(\sequencerStrip); });
                 ~erroneusSeqGuiWindow = nil;
                 ~erroneusSeqGuiStrip = nil;
