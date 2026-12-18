@@ -52,6 +52,16 @@ jobs:
             echo "SuperCollider sequence test reported an error"
             exit 1
           fi
+      - name: Test command layer
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 60s xvfb-run -a sclang -D tests/control.scd 2>&1 | tee /tmp/erroneus-sc-control.log
+          grep -q "ERRONEUS_CONTROL_TEST_OK" /tmp/erroneus-sc-control.log
+          if grep -q "ERROR:" /tmp/erroneus-sc-control.log; then
+            echo "SuperCollider command layer test reported an error"
+            exit 1
+          fi
       - name: Test project save and load
         shell: bash
         run: |

@@ -234,6 +234,47 @@ Potential mappings (experiments, not fixed canon): X = state A/B morph, Y = chao
 
 Rate-limit/decimate incoming GUI or tablet events in the control layer, then smooth appropriate parameters on the audio server. Do not send per-sample OSC events. Keep a keyboard-accessible panic/mute action independent of controller focus whenever possible.
 
+## Command layer and performance state (#14)
+
+`erroneus-control.scd` (loaded by `erroneus-v0.scd`, no server needed) is the one way controls should read and change the instrument. It has four parts:
+
+- **Parameter registry** (`~erroneusParams`, ordered by `~erroneusParamOrder`). Each entry has a key, scope (`global` or `track`), label, unit, kind (`continuous` with lo/hi/warp, `stepped` with ascending numeric steps, `toggle`, or `choice` with symbolic steps), optional step names, a default (per track where they differ) and, for modulation destinations, its destination ID. It covers transport (`bpm`, `running`, `metronome`), the selected track, the 14 main track parameters (defined once in `~erroneusTrackParamSpecs`), modulators, modulation ranges, envelopes, mute, grain sync, playback mode, loop length, direct rate, edge fades and the insert slots. Insert module parameters are addressed as `<slot>.<param>`, e.g. `filter.cutoff`, and always mean the slot's current module; their metadata comes from the module.
+- **Reading**: `~erroneusGet.(key, track)` and `~erroneusGetNormalized.(key, track)`. Normalized values are 0–1 positions as a fader sees them: the warp for continuous values, the step index for stepped ones. Synced envelope times step through the beat lengths.
+- **Notifications**: `~erroneusSubscribe.(name, { |key, track, value, source| })`. Every change is reported, whoever made it: the engine-side setters (`~erroneusSetParam`, `~erroneusSetTempo`, `~erroneusSetTrackMute`, the insert setters …) announce it after updating the store and the server. Actions run synchronously in the changing thread; a subscriber that touches views defers that itself. `source` is the dispatcher's caller (e.g. `\mainPanel`, `\keyboard`, `\mpd32`) or `\api` for direct calls, so a controller can recognize its own changes, for example for pickup.
+- **Dispatcher**: `~erroneusDispatch.(command, args, source)` answers true, or false with a warning, leaving state untouched, for an unknown command, parameter or track or an invalid value. Values are clamped, snapped to steps, or rejected when they cannot be a valid value (a choice that does not exist, a track selection outside 0–3). A track argument may be `\selected`.
+
+| Command | Arguments | Effect |
+|---|---|---|
+| `set` | track, key, value | Set a parameter (track `nil` for global ones) |
+| `setNormalized` | track, key, 0–1 | Set from a fader/knob position |
+| `selectTrack` | track | The track keyboard, MIDI and the single-track windows act on |
+| `resetClock` | | Bar 1, beat 1 |
+| `resetTrack` | track | Main parameters, grain sync and inserts to defaults; modulators, envelopes, mute and playback kept |
+| `panic` | | Mute every track (levels kept), stop sequencers, pause the clock |
+
+The stores behind the registry are still the existing ones (`~erroneusTrackParams`, `~erroneusInsertStates`, `~erroneusTrackMutes`, …); the registry's accessors are the only intended path to them. `tests/control.scd` checks that every store key is registered and is a synth control, that defaults are valid, normalization round trips, dispatch, validation, notifications, selection, insert addressing, panic and reset.
+
+Still to come in #14: panels reading the store and subscribing instead of keeping their own value caches, one shared selected track followed by the single-track windows, keyboard panic and track keys, server-side smoothing of continuous track parameters, and rate limiting of incoming control changes.
+
+### OSC contract (specified, not implemented)
+
+When an OSC interface is added it should map one-to-one onto the dispatcher and registry, so it adds no semantics of its own. It should listen on localhost only unless explicitly configured. Tracks are 0-based (the panels show 1–4); global parameters use track -1. Values are floats; toggles are 0/1; choices (insert modules) are strings.
+
+| Address | Arguments | Meaning |
+|---|---|---|
+| `/erroneus/set` | track, key, value | `set` |
+| `/erroneus/setNormalized` | track, key, 0–1 | `setNormalized` |
+| `/erroneus/selectTrack` | track | `selectTrack` |
+| `/erroneus/resetClock` | | `resetClock` |
+| `/erroneus/resetTrack` | track | `resetTrack` |
+| `/erroneus/panic` | | `panic` |
+| `/erroneus/get` | track, key | Reply `/erroneus/value track key value normalized` |
+| `/erroneus/params` | | One reply `/erroneus/param key scope kind label unit lo hi warp default` per registry entry |
+| `/erroneus/subscribe`, `/erroneus/unsubscribe` | | Start or stop change reports to the sender |
+| `/erroneus/changed` (sent) | track, key, value, normalized, source | One per change, for subscribers |
+
+A rejected command replies `/erroneus/error command message`. Clients should send at most about 60 messages per second per parameter; smoothing happens on the audio server. Tempo, running and reset are requests: the server-owned clock stays the only timing authority, and no clock or timing signal is sent over OSC. Sample loading, sequences, selection sets and projects are not part of this first contract.
+
 ## Shared master tempo clock (v0.5)
 
 The four tracks share a single server-side fixed-4/4 musical timeline. A dedicated \erroneusClock SynthDef advances a 64-beat Phasor at audio rate using BPM / 60 and SampleDur. The clock publishes five *non-audible* audio-bus signals: normalized beat phase, normalized bar phase, a reset downbeat pulse, the transport running gate, and a 64-beat cycle phase. The clock Synth is the head node of the execution group, before every track Synth, so their grid boundaries use the same block-aligned timebase. These buses must never be routed to hardware outputs.
@@ -329,7 +370,7 @@ tracks[4]
 
 Positions are integer source frames, and regions are identified by `[startFrame, endFrame]` spans, not by index. Onset detection is deterministic, so the same file at the same sensitivity gives the same detected onsets. Manual edits are stored as differences from detection. A saved selection whose span no longer exists, for example because the file changed on disk, is dropped with a warning. Sequence step IDs and undo history are runtime state and are not saved.
 
-Parameter values come from an engine-side store, `~erroneusTrackParams`, written by `~erroneusSetParam` whichever panel sends the value. The panels still keep their own display caches, and a project load updates those caches. A load proceeds in stages: transport and track settings apply first; then the samples are loaded, keeping any already loaded from the same file with the same normalization; once each file's analysis is ready, its markers, selection (which drives direct playback), snap and sequence are restored. A new load, or an engine restart, cancels one in progress. `tests/project.scd` covers JSON writing, validation, path resolution and a save, change, load round trip without a server.
+Parameter values come from an engine-side store, `~erroneusTrackParams`, written by `~erroneusSetParam` whichever panel sends the value (see *Command layer and performance state*). The panels still keep their own display caches, and a project load updates those caches. A load proceeds in stages: transport and track settings apply first; then the samples are loaded, keeping any already loaded from the same file with the same normalization; once each file's analysis is ready, its markers, selection (which drives direct playback), snap and sequence are restored. A new load, or an engine restart, cancels one in progress. `tests/project.scd` covers JSON writing, validation, path resolution and a save, change, load round trip without a server.
 
 Autosave writes the same format, one file per engine session (and per Save or Open), to `~erroneusAutosaveDir`. It writes only when the encoded project differs from the state at the session start or at the last Save or Open, and skips ticks while a project load, a sample load or an onset analysis is running. Sample paths in an autosave are relative to the autosave folder, so they resolve through the absolute path. Recovering loads the file and leaves the project untitled, so a Save never targets the autosave folder by accident.
 
