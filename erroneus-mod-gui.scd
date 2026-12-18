@@ -134,6 +134,12 @@ if(~erroneusModStates.isNil, {
     };
 };
 
+// Shown only while the transport is paused, since paused clock triggers
+// otherwise look like broken envelopes.
+~erroneusModRefreshTransport = {
+    ~erroneusModPausedNote !? { |text| text.visible_(~erroneusClockRunning == 0) };
+};
+
 ~erroneusOpenModGUI = {
     var window, trackSelector, resetButton, disableButton;
     var rateSpec, rows, title, note, rowBuilder, envRowBuilder, envRows, envTop;
@@ -157,6 +163,12 @@ if(~erroneusModStates.isNil, {
             title = StaticText(window, Rect(18, 12, 760, 24));
             title.string_("ERRONEUS  |  FOUR MODULATORS + FOUR ENVELOPES / TRACK");
             title.font_(Font.default.boldVariant);
+
+            ~erroneusModPausedNote = StaticText(window, Rect(473, 12, 400, 24))
+                .string_("Transport paused: Clock envelopes wait")
+                .align_(\right)
+                .stringColor_(Color(0.8, 0.2, 0.1))
+                .font_(Font.default.boldVariant);
 
             StaticText(window, Rect(18, 49, 55, 24)).string_("Track");
             trackSelector = PopUpMenu(window, Rect(76, 49, 138, 24));
@@ -335,8 +347,10 @@ if(~erroneusModStates.isNil, {
                 ~erroneusModRows = nil;
                 ~erroneusModEnvRows = nil;
                 ~erroneusModRangeBoxes = nil;
+                ~erroneusModPausedNote = nil;
             });
             ~erroneusModRefresh.value;
+            ~erroneusModRefreshTransport.value;
             window.front;
         });
     });

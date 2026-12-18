@@ -227,6 +227,17 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusModRows[0][1].items.size != 15, {
                 Error("Expected Off and fourteen modulation destinations").throw;
             });
+            // The paused note follows the transport.
+            ~erroneusSetClockRunning.value(0);
+            0.05.wait;
+            if(~erroneusModPausedNote.visible.not, {
+                Error("Modulation window must note a paused transport").throw;
+            });
+            ~erroneusSetClockRunning.value(1);
+            0.05.wait;
+            if(~erroneusModPausedNote.visible, {
+                Error("Paused note must hide when the transport resumes").throw;
+            });
             // Envelope rows show the engine's store and write through its setters.
             if(~erroneusModEnvRows.size != 4 or: { ~erroneusModEnvRows[0][\target].items.size != 15 }, {
                 Error("Expected four envelope rows with every destination").throw;
