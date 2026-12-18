@@ -156,22 +156,25 @@
 // the synths play. Direct ~erroneusTracks[i].set calls bypass the store.
 // The main track parameters, in panel order: the one definition of their
 // labels, units, ranges, warps and defaults. A default may differ per track
-// (an array of four). erroneus-control.scd builds the parameter registry from
-// this table; the key lists, ranges and defaults below derive from it.
+// (an array of four). lag is the smoothing time in seconds applied in the
+// synth; Level is smoothed on the output strip, Position is not smoothed so
+// that jumps (and onset snap) stay jumps, and Random evolve is left as it
+// was. erroneus-control.scd builds the parameter registry from this table;
+// the key lists, ranges and defaults below derive from it.
 ~erroneusTrackParamSpecs = [
     (key: \amp, label: "Level", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.25),
-    (key: \grainMix, label: "Grain mix", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.8),
-    (key: \density, label: "Grains / sec", unit: "gr/s", lo: 0, hi: 40, warp: \lin, default: [12.0, 16.0, 10.0, 19.0]),
-    (key: \grainDur, label: "Grain length", unit: "s", lo: 0.018, hi: 1.3, warp: \exp, default: 0.22),
-    (key: \pitch, label: "Grain pitch", unit: "", lo: -4, hi: 4, warp: \lin, default: [1.0, 0.5, 1.5, -0.75]),
+    (key: \grainMix, label: "Grain mix", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.8, lag: 0.05),
+    (key: \density, label: "Grains / sec", unit: "gr/s", lo: 0, hi: 40, warp: \lin, default: [12.0, 16.0, 10.0, 19.0], lag: 0.05),
+    (key: \grainDur, label: "Grain length", unit: "s", lo: 0.018, hi: 1.3, warp: \exp, default: 0.22, lag: 0.05),
+    (key: \pitch, label: "Grain pitch", unit: "", lo: -4, hi: 4, warp: \lin, default: [1.0, 0.5, 1.5, -0.75], lag: 0.05),
     (key: \position, label: "Position", unit: "file", lo: 0, hi: 1, warp: \lin, default: 0.35),
-    (key: \scanHz, label: "Scan Hz", unit: "Hz", lo: -0.2, hi: 0.2, warp: \lin, default: 0.0),
-    (key: \spray, label: "Position drift", unit: "file", lo: 0, hi: 0.25, warp: \lin, default: 0.0),
-    (key: \ringMix, label: "Resonance", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.0),
-    (key: \root, label: "Resonator Hz", unit: "Hz", lo: 40, hi: 1000, warp: \exp, default: [55.0, 80.0, 135.0, 220.0]),
-    (key: \ringTime, label: "Ring decay", unit: "s", lo: 0.02, hi: 0.8, warp: \exp, default: 0.15),
-    (key: \drive, label: "Drive", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.0),
-    (key: \space, label: "Reverb", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.0),
+    (key: \scanHz, label: "Scan Hz", unit: "Hz", lo: -0.2, hi: 0.2, warp: \lin, default: 0.0, lag: 0.05),
+    (key: \spray, label: "Position drift", unit: "file", lo: 0, hi: 0.25, warp: \lin, default: 0.0, lag: 0.05),
+    (key: \ringMix, label: "Resonance", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.0, lag: 0.05),
+    (key: \root, label: "Resonator Hz", unit: "Hz", lo: 40, hi: 1000, warp: \exp, default: [55.0, 80.0, 135.0, 220.0], lag: 0.05),
+    (key: \ringTime, label: "Ring decay", unit: "s", lo: 0.02, hi: 0.8, warp: \exp, default: 0.15, lag: 0.05),
+    (key: \drive, label: "Drive", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.0, lag: 0.05),
+    (key: \space, label: "Reverb", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.0, lag: 0.05),
     (key: \evolve, label: "Random evolve", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.0)
 ];
 ~erroneusParamKeys = ~erroneusTrackParamSpecs.collect(_[\key]);
@@ -310,15 +313,50 @@
 ~erroneusParamNode = { |track, key|
     if(key == \amp, { ~erroneusTrackOuts !? { |a| a[track] } }, { ~erroneusTracks !? { |a| a[track] } })
 };
+// ---- Rate limit ----
+// The store takes every value at once; the server gets at most
+// ~erroneusParamSendHz messages per second for each track parameter. A value
+// arriving sooner is sent when the interval ends, so the last value always
+// reaches the synth, and a burst of controller messages or slider moves
+// costs a bounded stream of /n_set messages. The synth then smooths the
+// steps (see ~erroneusControlLags). send reads the store when it runs.
+~erroneusParamSendHz = ~erroneusParamSendHz ? 60;
+// A reset (new engine session) also cancels sends still waiting.
+~erroneusResetParamSends = {
+    ~erroneusParamSendGeneration = (~erroneusParamSendGeneration ? 0) + 1;
+    ~erroneusParamSentAt = Array.fill(4, { IdentityDictionary.new });
+    ~erroneusParamSendPending = Array.fill(4, { IdentitySet.new });
+};
+~erroneusResetParamSends.value;
+~erroneusSendLimited = { |track, key, send|
+    var now = SystemClock.seconds, wait, generation = ~erroneusParamSendGeneration;
+    wait = (~erroneusParamSentAt[track][key] ? -inf) + (1 / ~erroneusParamSendHz) - now;
+    case
+    { ~erroneusParamSendPending[track].includes(key) } { }
+    { wait <= 0 } { ~erroneusParamSentAt[track][key] = now; send.value }
+    {
+        ~erroneusParamSendPending[track].add(key);
+        SystemClock.sched(wait, {
+            if(generation == ~erroneusParamSendGeneration, {
+                ~erroneusParamSendPending[track].remove(key);
+                ~erroneusParamSentAt[track][key] = SystemClock.seconds;
+                send.value;
+            });
+            nil
+        });
+    };
+};
+
 // Position is stored raw; the synth gets it snapped to an onset when the
 // track's onset snap is on (~erroneusApplySnap).
 ~erroneusSetParam = { |track, key, value|
-    if(key == \position, {
-        ~erroneusRecordParam.value(track, key, value);
-        ~erroneusApplySnap.value(track);
-    }, {
-        ~erroneusParamNode.value(track, key).set(key, value);
-        ~erroneusRecordParam.value(track, key, value);
+    ~erroneusRecordParam.value(track, key, value);
+    if(track.isInteger and: { track >= 0 and: { track < 4 } }, {
+        ~erroneusSendLimited.value(track, key, if(key == \position, {
+            { ~erroneusApplySnap.value(track) }
+        }, {
+            { ~erroneusParamNode.value(track, key).set(key, ~erroneusTrackParams[track][key]) }
+        }));
     });
 };
 
@@ -772,8 +810,10 @@
     })
 };
 
+// Continuous controls are smoothed in the synth (a control lag), with the
+// time each parameter's registry entry gives (see ~erroneusControlLags).
 ~erroneusMakeTrackDef = {
-    SynthDef(\erroneusTrack, {
+    var graph = {
         |out = 0, sampleBuf = 0, sampleRightBuf = 0, loaded = 0, startOffset = 0, clockPhaseBus = 0, clockDivision = 0,
          samplePlayback = 0, sampleBeats = 4,
          voice = 0,
@@ -1219,7 +1259,8 @@
         );
         // Pre-fader, to the track bus: EQ insert and output strip follow.
         Out.ar(out, outputSignal);
-    })
+    };
+    SynthDef(\erroneusTrack, graph, ~erroneusControlLags.value(graph))
 };
 
 // A GUI may install ~erroneusSampleRefresh. Refresh only on AppClock.
@@ -1685,6 +1726,7 @@
 
             // A new session starts every track from its defaults.
             ~erroneusTrackParams = Array.fill(4, { |i| ~erroneusDefaultParams.value(i) });
+            ~erroneusResetParamSends.value;
             ~erroneusInsertResetStates.value;
             ~erroneusMetronomeLevel = 0;
             ~erroneusTrackBuses = Array.fill(4, { Bus.audio(s, 2) });

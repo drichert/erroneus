@@ -256,7 +256,12 @@ The stores behind the registry are still the existing ones (`~erroneusTrackParam
 
 **Windows.** The main, Modulation, Sequencer and Samples windows read the store and change it only through the dispatcher, each with its own source tag; none keeps a copy of the values. The main, Modulation and Sequencer windows subscribe on open and unsubscribe on close; the Samples window is redrawn by the engine setters it uses, as before. The main panel updates just the widgets a change affects: at once for changes made in the GUI thread, otherwise once per AppClock tick (`~erroneusRefreshLater`), so a burst of controller messages costs one redraw. The Modulation and Sequencer windows show the shared selected track. Every window handles the performance keys (`~erroneusPerformanceKey`): Esc panic, 1–4 select, M mute selected, P pause/resume; keys with Ctrl, Alt or Cmd, and keys a focused text or number box takes, are left alone. Onset snap is engine state (`~erroneusSetSnapOnsets`): the store keeps the raw position and `~erroneusSetParam` sends the snapped one. The single-track lab panel (`erroneus-gui.scd`) was retired.
 
-Still to come in #14: server-side smoothing of continuous track parameters and rate limiting of incoming control changes.
+**Smoothing and rate limit.** Changes reach the synths in two steps, so a hardware knob or a fast slider neither floods the server nor steps audibly:
+
+- *Rate limit (language).* The store takes every value at once (so displays and controller pickup see it immediately), but `~erroneusSetParam` sends at most `~erroneusParamSendHz` (60) messages per second per track parameter. A value arriving sooner is held and the latest one is sent when the interval ends, so the last value always arrives, within about 17 ms. A new engine session cancels sends still waiting.
+- *Smoothing (server).* Continuous track synth controls glide to new values: the track SynthDef's control lags come from the registry's `lag` field (`~erroneusControlLags`), 50 ms for the main sound parameters, modulator rate and depth, and envelope depth. Position is not smoothed, so jumps and onset snap stay jumps; Level is smoothed on the output strip (20 ms) and the insert modules smooth their own controls. Random evolve is unchanged. Discrete controls (destinations, waves, divisions, triggers) switch at once.
+
+`tests/control.scd` checks that every track synth control's lag matches the registry and, with a stand-in synth, the rate limit's timing.
 
 ### OSC contract (specified, not implemented)
 
