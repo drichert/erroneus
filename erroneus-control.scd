@@ -33,8 +33,8 @@ var steps = { |n| (0..(n - 1)) };
 //   set { |track, value| } applies an already constrained value through the
 //       engine-side setter, which announces the change
 //   constrain, toNormal, fromNormal: optional overrides for the kind's rules
-//   lag: smoothing time in seconds applied in the track synth, for
-//       continuous track synth controls (see ~erroneusControlLags)
+//   smooth: true for continuous track synth controls that glide to new
+//       values (see ~erroneusSmoothTime)
 
 // Transport and global state.
 add.((key: \bpm, scope: \global, label: "Master BPM", unit: "BPM", lo: 30, hi: 300, warp: \lin, default: 120,
@@ -76,8 +76,8 @@ add.((key: \selectedTrack, scope: \global, label: "Selected track", kind: \stepp
         names: ["Sine", "Triangle", "Stepped random", "Smooth random", "Pulse envelope"])));
     add.(store.(\target).putAll((key: name.(\target), label: label.("target"), kind: \stepped,
         steps: steps.(~erroneusModTargetMax + 1), names: ["Off"] ++ ~erroneusModDestinations.collect(_[\name]))));
-    add.(store.(\rate).putAll((key: name.(\rate), label: label.("rate"), unit: "Hz", lo: 0.03, hi: 20, warp: \exp, lag: 0.05)));
-    add.(store.(\depth).putAll((key: name.(\depth), label: label.("depth"), unit: "", lo: 0, hi: 1, warp: \lin, lag: 0.05)));
+    add.(store.(\rate).putAll((key: name.(\rate), label: label.("rate"), unit: "Hz", lo: 0.03, hi: 20, warp: \exp, smooth: true)));
+    add.(store.(\depth).putAll((key: name.(\depth), label: label.("depth"), unit: "", lo: 0, hi: 1, warp: \lin, smooth: true)));
     add.(store.(\syncDivision).putAll((key: name.(\syncDivision), label: label.("sync"), unit: "per bar",
         kind: \stepped, steps: ~erroneusModSyncDivisions)));
 });
@@ -108,7 +108,7 @@ add.((key: \selectedTrack, scope: \global, label: "Selected track", kind: \stepp
     };
     add.(base.(\target, "target").putAll((kind: \stepped, steps: steps.(~erroneusModTargetMax + 1),
         names: ["Off"] ++ ~erroneusModDestinations.collect(_[\name]))));
-    add.(base.(\depth, "depth").putAll((lo: -1, hi: 1, warp: \lin, lag: 0.05)));
+    add.(base.(\depth, "depth").putAll((lo: -1, hi: 1, warp: \lin, smooth: true)));
     add.(base.(\trigger, "trigger").putAll((kind: \stepped, steps: steps.(3), names: ["Clock", "Free (Hz)", "Sequence step"])));
     add.(base.(\division, "division").putAll((kind: \stepped, steps: ~erroneusEnvDivisions, unit: "per bar")));
     add.(base.(\rate, "rate").putAll((lo: 0.03, hi: 20, warp: \exp, unit: "Hz")));
@@ -167,14 +167,27 @@ add.((key: \snap, scope: \track, label: "Snap to onsets", kind: \toggle, default
 ~erroneusParams = reg;
 ~erroneusParamOrder = order.asArray;
 
-// SynthDef rates for a graph function: each argument's registry lag, else 0
-// (no lag). A lagged control glides to a new value instead of stepping, so
-// knob and fader steps (and the rate-limited stream of messages) do not
-// click or zipper.
-~erroneusControlLags = { |graph|
-    graph.def.argNames.collect({ |name| ~erroneusParams[name] !? { |e| e[\lag] } ? 0 })
+// ---- Smoothing ----
+// Parameters marked smooth glide to new values in the track synth instead of
+// stepping, so knob and fader steps (and the rate-limited stream of messages)
+// do not click or zipper. ~erroneusSmoothTime is the glide in seconds for all
+// of them; ~erroneusSmoothOverrides sets it per parameter, e.g.
+// ~erroneusSmoothOverrides[\pitch] = 0.1. 0 turns smoothing off. Both are
+// read when the engine starts: change them, then ~erroneusStop.value and
+// ~erroneusStart.value. Set them before loading erroneus-v0.scd to keep
+// your own values.
+~erroneusSmoothTime = ~erroneusSmoothTime ? 0.05;
+~erroneusSmoothOverrides = ~erroneusSmoothOverrides ?? { IdentityDictionary.new };
+// The glide time of a parameter, 0 when it is not smoothed.
+~erroneusParamLag = { |key|
+    if(~erroneusParams[key] !? { |e| e[\smooth] } ? false, {
+        (~erroneusSmoothOverrides[key] ? ~erroneusSmoothTime).max(0)
+    }, { 0 })
 };
-
+// SynthDef rates for a graph function: each argument's glide time.
+~erroneusControlLags = { |graph|
+    graph.def.argNames.collect({ |name| ~erroneusParamLag.value(name) })
+};
 // Entry for an insert module parameter, built from the module's own metadata
 // for the track's current module.
 ~erroneusInsertParamInfo = { |key, track|

@@ -259,9 +259,9 @@ The stores behind the registry are still the existing ones (`~erroneusTrackParam
 **Smoothing and rate limit.** Changes reach the synths in two steps, so a hardware knob or a fast slider neither floods the server nor steps audibly:
 
 - *Rate limit (language).* The store takes every value at once (so displays and controller pickup see it immediately), but `~erroneusSetParam` sends at most `~erroneusParamSendHz` (60) messages per second per track parameter. A value arriving sooner is held and the latest one is sent when the interval ends, so the last value always arrives, within about 17 ms. A new engine session cancels sends still waiting.
-- *Smoothing (server).* Continuous track synth controls glide to new values: the track SynthDef's control lags come from the registry's `lag` field (`~erroneusControlLags`), 50 ms for the main sound parameters, modulator rate and depth, and envelope depth. Position is not smoothed, so jumps and onset snap stay jumps; Level is smoothed on the output strip (20 ms) and the insert modules smooth their own controls. Random evolve is unchanged. Discrete controls (destinations, waves, divisions, triggers) switch at once.
+- *Smoothing (server).* Continuous track synth controls glide to new values. Registry entries marked `smooth` get the glide time as their control lag when the engine starts (`~erroneusControlLags`): the main sound parameters, modulator rate and depth, and envelope depth. The time is provisional and configurable until it has been judged by ear on hardware: `~erroneusSmoothTime` (default 0.05 s) for all of them, `~erroneusSmoothOverrides[key]` per parameter, 0 for off; restart the engine to apply. Position is not smoothed, so jumps and onset snap stay jumps; Level is smoothed on the output strip (20 ms) and the insert modules smooth their own controls. Random evolve is unchanged. Discrete controls (destinations, waves, divisions, triggers) switch at once.
 
-`tests/control.scd` checks that every track synth control's lag matches the registry and, with a stand-in synth, the rate limit's timing.
+`tests/control.scd` checks that every track synth control's lag matches its glide time, that the settings reach the SynthDef, and, with a stand-in synth, the rate limit's timing.
 
 ### OSC contract (specified, not implemented)
 
