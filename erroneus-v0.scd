@@ -90,6 +90,9 @@
     if(~erroneusMainRefreshTransport.notNil, {
         { ~erroneusMainRefreshTransport.value; }.defer;
     });
+    if(~erroneusModRefreshTransport.notNil, {
+        { ~erroneusModRefreshTransport.value; }.defer;
+    });
 };
 
 ~erroneusSetTempo = { |bpm|
@@ -1507,6 +1510,7 @@
         });
         if(~erroneusModWindow.notNil and: { ~erroneusModStates.notNil }, {
             ~erroneusModRefresh.value;
+            ~erroneusModRefreshTransport.value;
         });
     }.defer;
 };
