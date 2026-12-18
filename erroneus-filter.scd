@@ -7,7 +7,13 @@
 // rather than `steps`: continuous parameters are the future modulation
 // destinations, and their ControlSpec maps a modulation amount onto them.
 // Smooth each control inside the SynthDef (a short Lag) so knob moves, and
-// later modulation, do not zipper. Models must add no latency.
+// modulation, do not zipper. Models must add no latency.
+//
+// Every model has a cutoffMod control, in octaves: the track's "Filter cutoff"
+// modulation already scaled by its range (10 octaves by default, the whole
+// 20 Hz-20 kHz range, so full depth opens or closes the filter from any
+// setting), mapped to a control bus by the engine. It moves the model's
+// frequency (cutoff, or the comb's tuning).
 
 (
 var hz = { |v|
@@ -23,7 +29,10 @@ var inOut = (key: \on, label: "Filter", steps: [0, 1], default: 1, names: ["Filt
 var smooth = { |value, time = 0.02| Lag.kr(value, time) };
 // Cutoff glides in octaves, not Hz: a jump from 20 Hz to 20 kHz then moves
 // evenly in pitch instead of covering most of the range in the first block.
-var glide = { |hz, time = 0.02| 2 ** Lag.kr(hz.clip(20, 20000).log2, time) };
+// Modulation is added in octaves after the glide, so it is not slowed down.
+var glide = { |hz, mod = 0, time = 0.02|
+    2 ** (Lag.kr(hz.clip(20, 20000).log2, time) + mod.clip(-10, 10)).clip(20.log2, 20000.log2)
+};
 var top = { SampleRate.ir * 0.45 };
 var engage = { |bus, dry, wet, on| ReplaceOut.ar(bus, dry + ((wet - dry) * Lag.kr(on.clip(0, 1), 0.02))) };
 
@@ -53,11 +62,11 @@ if(\SVF.asClass.isNil, {
     ],
     switches: [\on],
     makeDef: {
-        SynthDef(\erroneusFilterMultimode, { |bus = 0, on = 1, cutoff = 20000, res = 0, mode = 0|
+        SynthDef(\erroneusFilterMultimode, { |bus = 0, on = 1, cutoff = 20000, res = 0, mode = 0, cutoffMod = 0|
             var dry, level, freq, wet, open;
             dry = In.ar(bus, 2);
             level = { |i| Lag.kr(mode.round(1) |==| i, 0.02) };
-            freq = glide.(cutoff);
+            freq = glide.(cutoff, cutoffMod);
             // SVF's own res is dull (Q 0.5) at 0 and flat near 0.02; Res 0
             // maps there, and Res 1 stops short of self-oscillation.
             wet = SVF.ar(dry, freq.min(top.()), 0.02 + (smooth.(res).clip(0, 1) * 0.95),
@@ -93,7 +102,7 @@ if(\SVF.asClass.isNil, {
     ],
     switches: [\on],
     makeDef: {
-        SynthDef(\erroneusFilterLadder, { |bus = 0, on = 1, cutoff = 20000, res = 0, drive = 0|
+        SynthDef(\erroneusFilterLadder, { |bus = 0, on = 1, cutoff = 20000, res = 0, drive = 0, cutoffMod = 0|
             var dry, k, amt, pre, driven, wet;
             dry = In.ar(bus, 2);
             k = smooth.(res).clip(0, 1) * 3.9;
@@ -101,7 +110,7 @@ if(\SVF.asClass.isNil, {
             pre = (amt * 24).dbamp;
             // Up to 24 dB into tanh, with partial make-up; exactly clean at 0.
             driven = dry + ((((dry * pre).tanh * pre.sqrt.reciprocal) - dry) * amt);
-            wet = MoogFF.ar(driven, glide.(cutoff).min(top.()), k) * (1 + (k * 0.5));
+            wet = MoogFF.ar(driven, glide.(cutoff, cutoffMod).min(top.()), k) * (1 + (k * 0.5));
             engage.(bus, dry, wet, on);
         })
     }
@@ -128,10 +137,11 @@ if(\SVF.asClass.isNil, {
     ],
     switches: [\on],
     makeDef: {
-        SynthDef(\erroneusFilterComb, { |bus = 0, on = 1, freq = 220, feedback = 0.7, mix = 0.5|
+        SynthDef(\erroneusFilterComb, { |bus = 0, on = 1, freq = 220, feedback = 0.7, mix = 0.5, cutoffMod = 0|
             var dry, delay, g, decay, comb, wet;
             dry = In.ar(bus, 2);
-            delay = smooth.(freq, 0.05).clip(20, 5000).reciprocal;
+            delay = (smooth.(freq, 0.05).clip(20, 5000) * (2 ** cutoffMod.clip(-10, 10)))
+                .clip(20, 5000).reciprocal;
             g = smooth.(feedback).clip(-0.98, 0.98);
             // CombC takes a -60 dB decay time; a negative time gives negative feedback.
             decay = g.sign * delay * (0.001.log / g.abs.max(0.001).log);

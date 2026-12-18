@@ -142,6 +142,25 @@ thisProcess.interpreter.executeFile("erroneus-project.scd");
         if(track[\module] != \comb or: { track[\settings][\comb][\freq] != 5000 } or: { track[\settings][\comb][\feedback] != -0.5 }
             or: { track[\settings][\multimode][\mode] != 3 }, { fail.("filter values must clip or snap: " ++ track) });
         if(project[\tracks][3][\params][\pitch] != -0.75, { fail.("missing tracks must take their defaults") });
+        if(project[\tracks][0][\envs][3][\division] != 0.5 or: { project[\tracks][0][\envs][0][\target] != 0 }, {
+            fail.("a file without envelopes loads their defaults") });
+        track = ~erroneusProjectDecode.value(
+            "{\"format\": \"erroneus-project\", \"version\": 1, \"tracks\": [{\"mods\": [{\"target\": 13}],"
+            ++ " \"envs\": [{\"target\": 99, \"depth\": -3, \"division\": 3, \"attack\": 0.3, \"trigger\": \"x\"},"
+            ++ " {\"sync\": 0, \"attack\": 0.3, \"gate\": 100}]}]}"
+        )[\tracks][0];
+        if(track[\mods][0][\target] != 13, { fail.("Grain sync is a modulation destination") });
+        ~ranges = ~erroneusProjectDecode.value("{\"format\": \"erroneus-project\", \"version\": 1, \"tracks\": [{\"modRanges\":"
+            ++ " {\"filterCutoff\": 99, \"grainSync\": 2.6, \"position\": \"x\"}}]}")[\tracks][0][\modRanges];
+        if(~ranges[\filterCutoff] != 10 or: { ~ranges[\grainSync] != 3 } or: { ~ranges[\position] != 0.3 } or: { ~ranges[\density] != 20 }, {
+            fail.("modulation ranges must clip, round or default: " ++ ~ranges) });
+        if(~erroneusProjectDecode.value("{\"format\": \"erroneus-project\", \"version\": 1, \"tracks\": [{\"mods\": [{\"target\": 14}]}]}")
+            [\tracks][0][\mods][0][\target] != 14, { fail.("Filter cutoff is a modulation destination") });
+        if(track[\envs][0][\target] != 14 or: { track[\envs][0][\depth] != -1 } or: { track[\envs][0][\division] != 4 }
+            or: { track[\envs][0][\attack] != 0.25 } or: { track[\envs][0][\trigger] != 0 }, {
+            fail.("envelope values must clip, snap or default: " ++ track[\envs][0]) });
+        if(track[\envs][1][\sync] != 0 or: { track[\envs][1][\attack] != 0.3 } or: { track[\envs][1][\gate] != 16 }, {
+            fail.("envelope times in seconds must not snap to beats: " ++ track[\envs][1]) });
 
         // ---- A running session, faked ----
         ~erroneusTracks = Array.fill(4, nil);
@@ -165,6 +184,17 @@ thisProcess.interpreter.executeFile("erroneus-project.scd");
         ~erroneusSetParam.value(0, \mod2Target, 3);
         ~erroneusSetParam.value(0, \mod2Depth, 0.4);
         ~erroneusSetModSyncDivision.value(0, 0, 8);
+        ~erroneusSetModRange.value(0, ~erroneusModTargetFilterCutoff, 3.5);
+        ~erroneusSetModRange.value(0, 1, 0.05);
+        ~erroneusSetEnvParam.value(0, 1, \target, 13);
+        ~erroneusSetEnvParam.value(0, 1, \depth, -0.6);
+        ~erroneusSetEnvParam.value(0, 1, \trigger, 2);
+        ~erroneusSetEnvParam.value(0, 1, \division, 8);
+        ~erroneusSetEnvParam.value(0, 1, \attack, 0.2); // synced: snaps to 1/4 beat
+        ~erroneusSetEnvSync.value(0, 3, 0);              // 1 beat at 133.5 BPM -> seconds
+        if(~erroneusTrackParams[0][\env2Attack] != 0.25, { fail.("synced envelope times snap to beat steps") });
+        if((~erroneusTrackParams[0][\env4Attack] - (0.25 * 60 / 133.5)).abs > 1e-6 or: { ~erroneusTrackParams[0][\env4Sync] != 0 }, {
+            fail.("switching an envelope to seconds converts its times at the tempo") });
         ~erroneusSetEqParam.value(0, \lmfGain, 9);
         ~erroneusSetEqParam.value(0, \hfShelf, 1);
         ~erroneusSetEqModule.value(2, \off);
@@ -242,6 +272,10 @@ thisProcess.interpreter.executeFile("erroneus-project.scd");
                 ~erroneusSetParam.value(2, \grainDur, 0.22);
                 ~erroneusSetParam.value(0, \mod2Target, 0);
                 ~erroneusSetModSyncDivision.value(0, 0, 0);
+                ~erroneusResetEnv.value(0, 1);
+                ~erroneusResetModRanges.value(0);
+                if(~erroneusTrackParams[0][\modRange14] != 10, { fail.("ranges reset to defaults") });
+                ~erroneusSetEnvSync.value(0, 3, 1);
                 ~erroneusResetEq.value(0);
                 ~erroneusResetEq.value(2);
                 ~erroneusResetFilter.value(1);
@@ -265,6 +299,13 @@ thisProcess.interpreter.executeFile("erroneus-project.scd");
                         if(~erroneusTrackParams[0][\amp] != 0.5 or: { ~erroneusTrackParams[2][\grainDur] != 0.9 }, { fail.("params not restored") });
                         if(~erroneusTrackParams[0][\mod2Target] != 3 or: { ~erroneusTrackParams[0][\mod1SyncDivision] != 8 }, {
                             fail.("modulators not restored") });
+                        if(~erroneusTrackParams[0][\env2Target] != 13 or: { ~erroneusTrackParams[0][\env2Depth] != -0.6 }
+                            or: { ~erroneusTrackParams[0][\env2Trigger] != 2 } or: { ~erroneusTrackParams[0][\env2Division] != 8 }
+                            or: { ~erroneusTrackParams[0][\env2Attack] != 0.25 } or: { ~erroneusTrackParams[0][\env4Sync] != 0 }
+                            or: { (~erroneusTrackParams[0][\env4Attack] - (0.25 * 60 / 133.5)).abs > 1e-6 }, {
+                            fail.("envelopes not restored") });
+                        if(~erroneusTrackParams[0][\modRange14] != 3.5 or: { ~erroneusTrackParams[0][\modRange1] != 0.05 }
+                            or: { ~erroneusTrackParams[0][\modRange2] != 20 }, { fail.("modulation ranges not restored") });
                         if(~erroneusInsertStates[\eq][0][\settings][\eq550][\lmfGain] != 9 or: { ~erroneusInsertStates[\eq][0][\settings][\eq550][\hfShelf] != 1 }
                             or: { ~erroneusInsertStates[\eq][2][\module] != \off } or: { ~erroneusInsertStates[\eq][2][\settings][\eq550][\lfFreq] != 40 }, {
                             fail.("EQ not restored: " ++ ~erroneusInsertStates[\eq]) });

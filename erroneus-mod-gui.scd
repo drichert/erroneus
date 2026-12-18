@@ -1,4 +1,4 @@
-// Erroneus modulation lab: four modulators per selected track.
+// Erroneus modulation lab: four modulators and four envelopes per selected track.
 // Start erroneus-v0.scd first. Evaluate this file in the IDE to open the GUI.
 // For headless syntax checking: ~erroneusModGuiCompileOnly = true.
 
@@ -7,11 +7,36 @@
     "Sine", "Triangle", "Stepped random", "Smooth random", "Pulse envelope"
 ];
 
-~erroneusModTargetNames = [
-    "Off", "Position", "Density", "Grain length", "Grain pitch",
-    "Scan speed", "Position drift", "Grain mix", "Resonance mix",
-    "Resonator pitch", "Resonator decay", "Drive", "Reverb"
-];
+// Destination names and their range settings come from the engine
+// (~erroneusModDestinations in erroneus-v0.scd); ID 0 is Off.
+~erroneusModTargetNames = ["Off"] ++ ~erroneusModDestinations.collect(_[\name]);
+
+~erroneusEnvTriggerNames = ["Clock", "Free (Hz)", "Sequence step"];
+~erroneusEnvDivisionNames = ["4 bars", "2 bars", "1 bar", "1/2", "1/4", "1/8", "1/16"];
+~erroneusEnvShapeNames = [\attack, "Attack", \decay, "Decay", \sustain, "Sustain", \release, "Release", \gate, "Gate"];
+~erroneusEnvRateSpec = ControlSpec(0.03, 20, \exp);
+~erroneusEnvSecondsSpec = ControlSpec(0.001, 16, \exp);
+
+// Readable envelope values: beats as fractions, seconds as ms or s.
+~erroneusEnvFormatTime = { |value, sync|
+    if(sync == 1, {
+        if(value < 1, { "1/" ++ (1 / value).round.asInteger }, { value.round.asInteger.asString }) ++ " b"
+    }, {
+        if(value < 1, { (value * 1000).round.asInteger.asString ++ " ms" }, { value.round(0.01).asString ++ " s" })
+    })
+};
+// Time sliders: synced times step through the beat lengths, seconds are exponential.
+~erroneusEnvTimeToSlider = { |value, sync|
+    if(sync == 1, {
+        ~erroneusEnvBeatSteps.indexOf(~erroneusEnvNormalize.value(\attack, value, 1)) / (~erroneusEnvBeatSteps.size - 1)
+    }, { ~erroneusEnvSecondsSpec.unmap(value) })
+};
+~erroneusEnvSliderToTime = { |position, sync|
+    if(sync == 1, {
+        ~erroneusEnvBeatSteps[(position * (~erroneusEnvBeatSteps.size - 1)).round.asInteger]
+    }, { ~erroneusEnvSecondsSpec.map(position) })
+};
+~erroneusEnvValue = { |track, env, field| ~erroneusTrackParams[track][~erroneusEnvParamName.value(env, field)] };
 
 ~erroneusModDefaultStates = {
     Array.fill(4, {
@@ -63,6 +88,12 @@ if(~erroneusModStates.isNil, {
 ~erroneusModRefresh = {
     var states;
     states = ~erroneusModStates[~erroneusModSelectedTrack];
+    ~erroneusModEnvRefresh.value;
+    ~erroneusModRangeBoxes !? { |boxes|
+        boxes.do({ |box, i|
+            box.value_(~erroneusTrackParams[~erroneusModSelectedTrack][~erroneusModRangeName.value(i + 1)]);
+        });
+    };
     ~erroneusModRows.do({ |row, slot|
         var state;
         state = states[slot];
@@ -76,9 +107,36 @@ if(~erroneusModStates.isNil, {
     });
 };
 
+~erroneusModEnvRefresh = {
+    var track = ~erroneusModSelectedTrack;
+    ~erroneusModEnvRows !? { |rows|
+        rows.do({ |row, env|
+            var get = { |field| ~erroneusEnvValue.value(track, env, field) };
+            var sync = get.(\sync), trigger = get.(\trigger);
+            row[\target].value_(get.(\target));
+            row[\depth].value_(get.(\depth).linlin(-1, 1, 0, 1));
+            row[\depthLabel].string_(get.(\depth).round(0.01).asString);
+            row[\trigger].value_(trigger);
+            row[\division].value_(~erroneusEnvDivisions.indexOf(get.(\division)) ? 2).visible_(trigger == 0);
+            row[\rate].value_(~erroneusEnvRateSpec.unmap(get.(\rate))).visible_(trigger == 1);
+            row[\rateLabel].string_(get.(\rate).round(0.01).asString ++ " Hz").visible_(trigger == 1);
+            row[\sync].value_(sync);
+            row[\times].keysValuesDo({ |field, pair|
+                if(field == \sustain, {
+                    pair[0].value_(get.(field));
+                    pair[1].string_(get.(field).round(0.01).asString);
+                }, {
+                    pair[0].value_(~erroneusEnvTimeToSlider.value(get.(field), sync));
+                    pair[1].string_(~erroneusEnvFormatTime.value(get.(field), sync));
+                });
+            });
+        });
+    };
+};
+
 ~erroneusOpenModGUI = {
     var window, trackSelector, resetButton, disableButton;
-    var rateSpec, rows, title, note, rowBuilder;
+    var rateSpec, rows, title, note, rowBuilder, envRowBuilder, envRows, envTop;
 
     if(~erroneusTracks.isNil or: { ~erroneusTracks.size != 4 }, {
         "Start erroneus-v0.scd before opening modulation controls.".warn;
@@ -92,12 +150,12 @@ if(~erroneusModStates.isNil, {
 
             window = Window(
                 "Erroneus | Modulation Lab",
-                Rect(190, 140, 890, 520)
+                Rect(190, 40, 890, 880)
             );
             ~erroneusModWindow = window;
 
             title = StaticText(window, Rect(18, 12, 760, 24));
-            title.string_("ERRONEUS  |  FOUR MODULATORS / TRACK");
+            title.string_("ERRONEUS  |  FOUR MODULATORS + FOUR ENVELOPES / TRACK");
             title.font_(Font.default.boldVariant);
 
             StaticText(window, Rect(18, 49, 55, 24)).string_("Track");
@@ -107,7 +165,7 @@ if(~erroneusModStates.isNil, {
             ]);
             trackSelector.value_(0);
 
-            disableButton = Button(window, Rect(582, 49, 131, 24));
+            disableButton = Button(window, Rect(548, 49, 131, 24));
             disableButton.states_([["Disable track"]]);
             disableButton.action_({
                 var t;
@@ -117,18 +175,21 @@ if(~erroneusModStates.isNil, {
                     ~erroneusSetParam.value(t,
                         ~erroneusModControlName.value(i, \depth), 0
                     );
+                    ~erroneusSetEnvParam.value(t, i, \depth, 0);
                 });
                 ~erroneusModRefresh.value;
             });
 
-            resetButton = Button(window, Rect(725, 49, 148, 24));
-            resetButton.states_([["Reset track mods"]]);
+            resetButton = Button(window, Rect(691, 49, 182, 24));
+            resetButton.states_([["Reset track modulation"]]);
             resetButton.action_({
                 var defaults, t;
                 t = ~erroneusModSelectedTrack;
                 defaults = ~erroneusModDefaultStates.value;
                 ~erroneusModStates[t] = defaults[t];
                 ~erroneusModSendTrack.value(t);
+                4.do({ |env| ~erroneusResetEnv.value(t, env) });
+                ~erroneusResetModRanges.value(t);
                 ~erroneusModRefresh.value;
             });
 
@@ -141,7 +202,7 @@ if(~erroneusModStates.isNil, {
             rowBuilder = { |slot|
                 var y, label, waveMenu, targetMenu, rateSlider, rateLabel;
                 var depthSlider, depthLabel;
-                y = 117 + (slot * 80);
+                y = 117 + (slot * 40);
 
                 label = StaticText(window, Rect(19, y, 65, 24));
                 label.string_("MOD " ++ (slot + 1).asString);
@@ -183,11 +244,84 @@ if(~erroneusModStates.isNil, {
             4.do({ |slot| rowBuilder.value(slot); });
             ~erroneusModRows = rows;
 
-            note = StaticText(window, Rect(18, 444, 846, 62));
+            // Envelopes: two lines per envelope. Values live in the engine's
+            // parameter store; the setters validate, snap and record them.
+            envTop = 320;
+            StaticText(window, Rect(16, envTop - 56, 400, 20)).string_("ENVELOPES").font_(Font.default.boldVariant);
+            StaticText(window, Rect(92, envTop - 28, 146, 20)).string_("Destination");
+            StaticText(window, Rect(246, envTop - 28, 170, 20)).string_("Depth (+/-)");
+            StaticText(window, Rect(430, envTop - 28, 110, 20)).string_("Trigger");
+            StaticText(window, Rect(548, envTop - 28, 160, 20)).string_("Every / rate");
+            envRows = List.new;
+            envRowBuilder = { |env|
+                var y, row, set, x;
+                y = envTop + (env * 84);
+                set = { |field, value| ~erroneusSetEnvParam.value(~erroneusModSelectedTrack, env, field, value) };
+                row = ();
+                StaticText(window, Rect(19, y, 65, 24)).string_("ENV " ++ (env + 1).asString);
+                row[\target] = PopUpMenu(window, Rect(92, y, 146, 26))
+                    .items_(~erroneusModTargetNames)
+                    .action_({ |w| set.(\target, w.value) });
+                row[\depth] = Slider(window, Rect(246, y + 2, 120, 20))
+                    .action_({ |w| set.(\depth, w.value.linlin(0, 1, -1, 1).round(0.01)) });
+                row[\depthLabel] = StaticText(window, Rect(372, y, 50, 24));
+                row[\trigger] = PopUpMenu(window, Rect(430, y, 110, 26))
+                    .items_(~erroneusEnvTriggerNames)
+                    .action_({ |w| set.(\trigger, w.value) });
+                row[\division] = PopUpMenu(window, Rect(548, y, 100, 26))
+                    .items_(~erroneusEnvDivisionNames)
+                    .action_({ |w| set.(\division, ~erroneusEnvDivisions[w.value]) });
+                row[\rate] = Slider(window, Rect(548, y + 2, 100, 20))
+                    .action_({ |w| set.(\rate, ~erroneusEnvRateSpec.map(w.value)) });
+                row[\rateLabel] = StaticText(window, Rect(654, y, 64, 24));
+                row[\sync] = Button(window, Rect(726, y, 147, 26))
+                    .states_([["Times: seconds"], ["Times: beats (sync)"]])
+                    .action_({ |w| ~erroneusSetEnvSync.value(~erroneusModSelectedTrack, env, w.value) });
+                row[\times] = ();
+                x = 92;
+                ~erroneusEnvShapeNames.pairsDo({ |field, name|
+                    var slider;
+                    StaticText(window, Rect(x, y + 34, 56, 22)).string_(name);
+                    slider = Slider(window, Rect(x + 56, y + 36, 80, 18));
+                    slider.action_({ |w|
+                        if(field == \sustain, {
+                            set.(\sustain, w.value.round(0.01));
+                        }, {
+                            set.(field, ~erroneusEnvSliderToTime.value(w.value,
+                                ~erroneusEnvValue.value(~erroneusModSelectedTrack, env, \sync)));
+                        });
+                    });
+                    row[\times][field] = [slider, StaticText(window, Rect(x + 56, y + 52, 80, 18)).align_(\center)];
+                    x = x + 156;
+                });
+                envRows.add(row);
+            };
+            4.do({ |env| envRowBuilder.value(env) });
+            ~erroneusModEnvRows = envRows;
+
+            // Per-destination range: how far full depth moves each parameter,
+            // for every modulator and envelope on the selected track.
+            StaticText(window, Rect(16, 654, 600, 20))
+                .string_("MODULATION RANGE (how far depth 1 moves each destination)")
+                .font_(Font.default.boldVariant);
+            ~erroneusModRangeBoxes = ~erroneusModDestinations.collect({ |d, i|
+                var x = 18 + ((i % 7) * 124), y = 680 + ((i div: 7) * 50);
+                StaticText(window, Rect(x, y, 120, 18)).string_(d[\name]);
+                StaticText(window, Rect(x + 66, y + 20, 54, 22)).string_(d[\unit]);
+                NumberBox(window, Rect(x, y + 20, 62, 22))
+                    .clipLo_(d[\lo]).clipHi_(d[\hi])
+                    .step_(d[\step]).scroll_step_(d[\step])
+                    .decimals_(if(d[\step] < 0.1, 2, if(d[\step] < 1, 1, 0)))
+                    .action_({ |w| ~erroneusSetModRange.value(~erroneusModSelectedTrack, i + 1, w.value) });
+            });
+
+            note = StaticText(window, Rect(18, 786, 846, 90));
             note.string_(
-                "Start with a target and low depth (0.1-0.3). " ++
-                "Same-target signals combine and clip to +/-1.\n" ++
-                "Sine, triangle, and random are bipolar; pulse envelope is positive only.\n" ++
+                "Start with a target and low depth (0.1-0.3). Same-target signals combine and clip to +/-1, " ++
+                "then scale by the destination's range.\n" ++
+                "Sine, triangle and random are bipolar; pulse envelope and the ADSR envelopes are positive " ++
+                "(use negative envelope depth to push down).\n" ++
+                "Clock triggers wait while the transport is paused. Grain sync acts only on a synced grain grid.\n" ++
                 "Modulation runs in the server; the GUI only configures it."
             );
 
@@ -199,6 +333,8 @@ if(~erroneusModStates.isNil, {
             window.onClose_({
                 ~erroneusModWindow = nil;
                 ~erroneusModRows = nil;
+                ~erroneusModEnvRows = nil;
+                ~erroneusModRangeBoxes = nil;
             });
             ~erroneusModRefresh.value;
             window.front;

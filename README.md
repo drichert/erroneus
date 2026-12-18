@@ -76,7 +76,7 @@ The filter sits after the reverb and before the EQ. Every track starts with Mult
 ~erroneusSetFilterModule.value(0, \off);          // empty slot: no filter synth at all
 ```
 
-Filter parameters cannot be modulated yet; the continuous ones are built to become modulation destinations.
+Filter cutoff is a modulation destination (**Filter cutoff**, for every modulator and envelope): by default full depth moves it ±10 octaves around the knob setting, the whole 20 Hz–20 kHz range, so depth 1 opens the filter fully from any cutoff and −1 closes it fully (the range is adjustable, see *Modulation range*), on whichever model is in the slot (the comb's Freq). The other filter parameters cannot be modulated yet.
 
 ### EQ
 
@@ -115,8 +115,9 @@ Each track has **four independent, server-side control-rate modulators**. Every 
 With the audio engine running, open `erroneus-mod-gui.scd` in SuperCollider IDE and evaluate its parenthesized block (the same procedure as `erroneus-gui.scd`). Use the track menu to select an independent set of four slots.
 
 - **Sources:** sine LFO, triangle LFO, stepped random, smoothly interpolated random, and periodically triggered positive decay envelope.
-- **Destinations:** Off, position, density, grain length/pitch, scan speed, position drift, grain mix, resonance mix, resonator pitch/decay, drive, and reverb.
+- **Destinations:** Off, position, density, grain length/pitch, scan speed, position drift, grain mix, resonance mix, resonator pitch/decay, drive, reverb, grain sync (steps a synced grain grid between 1 and 16 grains per beat; no effect while grain sync is Free), and filter cutoff (±10 octaves by default, so full depth sweeps the whole range; the comb model's frequency; no effect with the filter slot Off).
 - **Range:** speed 0.03–12 Hz in the GUI (20 Hz max in the engine), depth 0–1. For the envelope, speed is the repeat-trigger rate. Stepped random is intentionally discontinuous.
+- **Modulation range:** the grid under the envelopes sets, per track, how far depth 1 moves each destination (for example Position 0.30 of the file, Grain pitch 1 octave, Filter cutoff 10 octaves, Grain sync 4 steps). Modulators and envelopes on that destination share it; 0 turns the destination's modulation off. From code: `~erroneusSetModRange.value(track, destination, value)` with destination IDs 1–14 in menu order. Ranges are saved in projects and **Reset track modulation** restores them.
 - **Safety:** all slots start Off, depth 0. Matching destinations sum and clip to +/-1. Final destinations enforce safe ranges.
 - **Architecture:** LFO generation and routing run in scsynth; moving GUI widgets sends parameter updates but no high-rate modulation events.
 
@@ -135,7 +136,23 @@ Equivalent control message:
 );
 ```
 
-Set `\mod1Depth` or `\mod1Target` to zero to silence/disconnect that slot. The **Disable track** button zeros all four depths of the selected track; **Reset track mods** restores its defaults. Work at low output level when exploring drive.
+Set `\mod1Depth` or `\mod1Target` to zero to silence/disconnect that slot. The **Disable track** button zeros all modulator and envelope depths of the selected track; **Reset track modulation** restores their defaults and the destination ranges. Work at low output level when exploring drive.
+
+### Envelopes
+
+Below the modulators, each track has **four ADSR envelopes**, each with a destination (the same list, including grain sync) and a signed depth (−1 to +1). An envelope fires on one of three triggers:
+
+- **Clock:** every 4 bars, 2 bars, bar, 1/2, 1/4, 1/8 or 1/16 of a bar, from the shared transport. Stops while paused; a reset fires on the new downbeat.
+- **Free (Hz):** a free-running rate, 0.03–20 Hz.
+- **Sequence step:** every step the track's sequencer plays (not rests).
+
+After a trigger the gate is held for **Gate**, then the envelope releases; a new trigger restarts the attack from the current level. With **Times: beats (sync)** on, attack, decay, release and gate are in beats (1/64 to 16, powers of two) and follow tempo; with it off they are in seconds. Toggling converts the times at the current tempo. Envelopes start with destination Off. From code:
+
+```supercollider
+~erroneusSetEnvParam.value(0, 0, \target, 13);   // track 1, envelope 1 -> grain sync
+~erroneusSetEnvParam.value(0, 0, \division, 4);  // every quarter note
+~erroneusSetEnvSync.value(0, 0, 0);              // times in seconds
+```
 
 Modulation of other modulators, freeze, input selection, and clock sync are outside this first milestone.
 
@@ -237,7 +254,7 @@ The default is **120 BPM in 4/4**. With the engine running, evaluate these comma
 
 **Grain divisions:** 0 (free) or 1, 2, 4, 8, 16 *grains per beat*. **Modulator divisions:** 0 (free-running Hz) or 1, 2, 4, 8, 16 *cycles per four-beat bar*. Track and modulation slot indices both start at zero. Set a modulation destination and nonzero depth in the existing modulation GUI before trying a synchronized modulator; the sync command changes timing, not routing.
 
-Tempo changes preserve the current beat/bar phase. Reset produces a new downbeat while playing; resetting while paused positions the clock at the bar start without sounding an event. Pause holds musical phase and stops quantized grain triggers and new synced random/envelope events. Direct playback and free-running modulations continue; existing envelope and smoothing tails can decay. Engine restart resets the musical phase. Subdivision changes mid-beat are not quantized and may cause an immediate additional event.
+Tempo changes preserve the current beat/bar phase. Reset produces a new downbeat while playing; resetting while paused positions the clock at the bar start without sounding an event. Pause holds musical phase and stops quantized grain triggers and new synced random/envelope events. Direct playback and free-running modulations continue; existing envelope and smoothing tails can decay. Engine restart resets the musical phase. Grain sync changes (by hand or by modulation) move to the new grid at the next sixteenth-beat tick, without an extra grain; modulator sync changes mid-beat are not quantized and may cause an immediate additional event.
 
 Direct loaded sample playback can lock to the shared clock; full-length native-rate stereo stems can also launch together. Granular position, scan, pitch-preserving stretching and external MIDI sync remain separate work.
 
@@ -288,7 +305,7 @@ Initial target: Dell Latitude 7300, 32 GB RAM, Linux, 48 kHz, 256-sample audio b
 **Save...** and **Open...** in the main panel's top bar write and read the whole project as one file (`.erroneus`, JSON inside). The main window title shows the open project's name. A project holds:
 
 - tempo, clock run/pause and the click level;
-- for each track: its sample and whether it was peak-normalized, the 14 sound parameters, the filter and EQ modules and their settings, the four modulators (including sync divisions), mute, grain sync, playback mode, loop length, rate, edge fades and onset snap;
+- for each track: its sample and whether it was peak-normalized, the 14 sound parameters, the filter and EQ modules and their settings, the four modulators (including sync divisions), the four envelopes, mute, grain sync, playback mode, loop length, rate, edge fades and onset snap;
 - onset sensitivity, manually added, removed and dragged markers, the selected regions, the selection sets with their A/B slots and morph position, and the step sequence with its tails and rolls (and whether it was playing).
 
 Audio is referenced, not copied into the project. Each sample is stored by a path relative to the project file and by its absolute path. Opening tries the relative path, then the absolute one, then a file with the same name beside the project, so a folder holding the project and its samples can be moved or copied as a whole. A sample that cannot be found leaves its track empty; every other setting still loads and a warning names the missing file. Opening a project replaces the current state. Samples that are already loaded the same way are kept, not reloaded.

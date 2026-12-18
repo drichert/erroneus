@@ -72,6 +72,16 @@ jobs:
             echo "SuperCollider sequence render test reported an error"
             exit 1
           fi
+      - name: Render envelopes and grain sync modulation offline
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 180s xvfb-run -a sclang -D tests/envelope-render.scd 2>&1 | tee /tmp/erroneus-sc-envrender.log
+          grep -q "ERRONEUS_ENVELOPE_RENDER_OK" /tmp/erroneus-sc-envrender.log
+          if grep -q "ERROR:" /tmp/erroneus-sc-envrender.log; then
+            echo "SuperCollider envelope render test reported an error"
+            exit 1
+          fi
       - name: Render playback regions offline
         shell: bash
         run: |

@@ -32,6 +32,54 @@
 ~erroneusClockDivisions = [0, 1, 2, 4, 8, 16];
 // Cycles per four-beat bar for each modulation slot; zero is unsynced Hz.
 ~erroneusModSyncDivisions = [0, 1, 2, 4, 8, 16];
+// Modulation destinations, shared by modulators and envelopes. 0 is Off; the
+// IDs match the panel's menu (~erroneusModTargetNames) and the SynthDef.
+~erroneusModTargetMax = 14;
+~erroneusModTargetGrainSync = 13;
+// Filter cutoff is applied in the filter insert synth, not the track synth:
+// the track writes the destination's scaled modulation (octaves) to a control
+// bus of its own, and each filter model maps its cutoffMod control to it.
+~erroneusModTargetFilterCutoff = 14;
+// Destination metadata, in ID order (ID = index + 1). `range` is how far a
+// full-depth modulation moves the parameter (in `unit`); it is a per-track
+// setting (control \modRange<id>, ~erroneusSetModRange) between `lo` and `hi`.
+// The final parameter limits still apply after modulation.
+~erroneusModDestinations = [
+    (key: \position, name: "Position", unit: "file", range: 0.30, lo: 0, hi: 1, step: 0.01),
+    (key: \density, name: "Density", unit: "gr/s", range: 20, lo: 0, hi: 40, step: 1),
+    (key: \grainDur, name: "Grain length", unit: "oct", range: 2, lo: 0, hi: 6, step: 0.1),
+    (key: \pitch, name: "Grain pitch", unit: "oct", range: 1, lo: 0, hi: 4, step: 0.1),
+    (key: \scanHz, name: "Scan speed", unit: "Hz", range: 0.08, lo: 0, hi: 0.25, step: 0.01),
+    (key: \spray, name: "Position drift", unit: "file", range: 0.12, lo: 0, hi: 0.35, step: 0.01),
+    (key: \grainMix, name: "Grain mix", unit: "", range: 0.5, lo: 0, hi: 1, step: 0.05),
+    (key: \ringMix, name: "Resonance mix", unit: "", range: 0.5, lo: 0, hi: 1, step: 0.05),
+    (key: \root, name: "Resonator pitch", unit: "oct", range: 1.5, lo: 0, hi: 8, step: 0.1),
+    (key: \ringTime, name: "Resonator decay", unit: "oct", range: 2, lo: 0, hi: 6, step: 0.1),
+    (key: \drive, name: "Drive", unit: "", range: 0.5, lo: 0, hi: 1, step: 0.05),
+    (key: \space, name: "Reverb", unit: "", range: 0.5, lo: 0, hi: 1, step: 0.05),
+    (key: \grainSync, name: "Grain sync", unit: "steps", range: 4, lo: 0, hi: 4, step: 1),
+    (key: \filterCutoff, name: "Filter cutoff", unit: "oct", range: 10, lo: 0, hi: 10, step: 0.5)
+];
+~erroneusModRangeName = { |target| ("modRange" ++ target.asString).asSymbol };
+// A range value for destination `target` (1-based): clipped, and whole steps
+// for grain sync. nil for a non-number or an unknown destination.
+~erroneusModRangeNormalize = { |target, value|
+    var d = if(target.isInteger and: { target >= 1 }, { ~erroneusModDestinations[target - 1] });
+    if(d.isNil or: { value.isNumber.not }, { nil }, {
+        if(d[\step] == 1, { value.round.asInteger.clip(d[\lo], d[\hi]) }, { value.asFloat.clip(d[\lo], d[\hi]) })
+    })
+};
+~erroneusSetModRange = { |track, target, value|
+    var v = ~erroneusModRangeNormalize.value(target, value);
+    if(v.notNil and: { track.isInteger and: { track >= 0 and: { track < 4 } } }, {
+        ~erroneusSetParam.value(track, ~erroneusModRangeName.value(target), v);
+        if(~erroneusModRefresh.notNil and: { ~erroneusModWindow.notNil }, { { ~erroneusModRefresh.value }.defer });
+    }, { ("Choose track 0-3, destination 1-" ++ ~erroneusModTargetMax ++ " and a number").warn; });
+};
+// All destination ranges of a track back to their defaults.
+~erroneusResetModRanges = { |track|
+    ~erroneusModDestinations.do({ |d, i| ~erroneusSetModRange.value(track, i + 1, d[\range]) });
+};
 ~erroneusBPM = ~erroneusBPM ? 120;
 ~erroneusClockRunning = ~erroneusClockRunning ? 1;
 
@@ -154,8 +202,114 @@
         p[~erroneusModParamName.value(slot, \depth)] = 0.0;
         p[~erroneusModParamName.value(slot, \syncDivision)] = 0;
     });
+    ~erroneusModDestinations.do({ |d, i| p[~erroneusModRangeName.value(i + 1)] = d[\range] });
+    4.do({ |env|
+        ~erroneusEnvParamFields.do({ |field|
+            p[~erroneusEnvParamName.value(env, field)] = ~erroneusEnvDefaults[field] ?? { ~erroneusEnvDefaultDivisions[env] };
+        });
+    });
     p
 };
+
+// ---- Envelopes ----
+// Four ADSR envelopes per track, each routed to one modulation destination
+// (the same list as the modulators) with a signed depth. An envelope fires on
+// a trigger: the shared clock (every `division`-th of a four-beat bar, so 0.25
+// is every four bars), a free-running rate in Hz, or each step the track's
+// sequencer plays (rests excluded). The gate is held for `gate`, then the
+// envelope releases; a new trigger restarts the attack from the current level.
+// With sync on, attack, decay, release and gate are in beats and follow the
+// tempo; with sync off they are in seconds. The synth control is
+// env<n+1><Field>, e.g. \env2Attack.
+~erroneusEnvParamFields = [\target, \depth, \trigger, \division, \rate, \sync, \attack, \decay, \sustain, \release, \gate];
+~erroneusEnvTimeFields = [\attack, \decay, \release, \gate];
+~erroneusEnvTriggers = [\clock, \free, \sequence];
+// Triggers per four-beat bar for the clock trigger: every 4 bars ... 1/16 notes.
+~erroneusEnvDivisions = [0.25, 0.5, 1, 2, 4, 8, 16];
+// Synced times snap to these beat lengths (1/64 beat to 16 beats).
+~erroneusEnvBeatSteps = (-6..4).collect({ |e| 2 ** e });
+~erroneusEnvRanges = (
+    target: [0, ~erroneusModTargetMax], depth: [-1, 1], trigger: [0, 2], rate: [0.03, 20], sync: [0, 1],
+    attack: [0.001, 16], decay: [0.001, 16], sustain: [0, 1], release: [0.001, 16], gate: [0.001, 16]
+);
+~erroneusEnvDefaults = (
+    target: 0, depth: 1.0, trigger: 0, rate: 0.5, sync: 1,
+    attack: 0.25, decay: 1.0, sustain: 0.5, release: 1.0, gate: 2.0
+);
+// One bar, half bar, quarter, two bars: distinct pulses when targets are chosen.
+~erroneusEnvDefaultDivisions = [1, 2, 4, 0.5];
+~erroneusEnvParamName = { |env, field|
+    ("env" ++ (env + 1).asString ++ field.asString.copy.put(0, field.asString[0].toUpper)).asSymbol
+};
+// The value a field may hold: integers for target, trigger and sync, a listed
+// division, others clipped to their range (synced times snap to beat steps).
+// Returns nil for a non-number or an unknown field.
+~erroneusEnvNormalize = { |field, value, sync = 1|
+    case
+    { value.isNumber.not } { nil }
+    { field == \division } { ~erroneusEnvDivisions.minItem({ |d| (d.log2 - value.max(0.001).log2).abs }) }
+    { ~erroneusEnvRanges[field].isNil } { nil }
+    { [\target, \trigger, \sync].includes(field) } { value.round.asInteger.clip(*~erroneusEnvRanges[field]) }
+    { (sync == 1) and: { ~erroneusEnvTimeFields.includes(field) } } {
+        ~erroneusEnvBeatSteps.minItem({ |b| (b.log2 - value.max(0.001).log2).abs })
+    }
+    { value.asFloat.clip(*~erroneusEnvRanges[field]) }
+};
+~erroneusEnvValidTrack = { |track, env|
+    track.isInteger and: { track >= 0 and: { track < 4 } } and: { env.isInteger and: { env >= 0 and: { env < 4 } } }
+};
+~erroneusNotifyEnvs = {
+    if(~erroneusModRefresh.notNil and: { ~erroneusModWindow.notNil }, { { ~erroneusModRefresh.value }.defer });
+};
+// Set one envelope field. Times are read in the envelope's current unit.
+~erroneusSetEnvParam = { |track, env, field, value|
+    var normalized;
+    if(~erroneusEnvValidTrack.value(track, env) and: { ~erroneusEnvParamFields.includes(field) }, {
+        normalized = ~erroneusEnvNormalize.value(field, value,
+            ~erroneusTrackParams[track][~erroneusEnvParamName.value(env, \sync)]);
+        if(field == \sync, {
+            ~erroneusSetEnvSync.value(track, env, normalized);
+        }, {
+            if(normalized.notNil, {
+                ~erroneusSetParam.value(track, ~erroneusEnvParamName.value(env, field), normalized);
+                ~erroneusNotifyEnvs.value;
+            }, { ("Envelope " ++ field ++ " needs a number").warn; });
+        });
+    }, { ("Choose track 0-3, envelope 0-3 and one of " ++ ~erroneusEnvParamFields).warn; });
+};
+// Switch an envelope between beats (1) and seconds (0). Its times are
+// converted at the current tempo, so the shape keeps its length; times
+// moving to beats snap to the nearest beat step.
+~erroneusSetEnvSync = { |track, env, sync|
+    var p, from, secsPerBeat;
+    if(~erroneusEnvValidTrack.value(track, env) and: { [0, 1].includes(sync) }, {
+        p = ~erroneusTrackParams[track];
+        from = p[~erroneusEnvParamName.value(env, \sync)];
+        if(from != sync, {
+            secsPerBeat = 60 / ~erroneusBPM;
+            ~erroneusEnvTimeFields.do({ |field|
+                var name = ~erroneusEnvParamName.value(env, field);
+                var time = if(sync == 1, { p[name] / secsPerBeat }, { p[name] * secsPerBeat });
+                ~erroneusSetParam.value(track, name, ~erroneusEnvNormalize.value(field, time, sync));
+            });
+            ~erroneusSetParam.value(track, ~erroneusEnvParamName.value(env, \sync), sync);
+            ~erroneusNotifyEnvs.value;
+        });
+    }, { "Choose track 0-3, envelope 0-3 and sync 0 (seconds) or 1 (beats).".warn; });
+};
+// Back to the defaults (target Off) for one envelope.
+~erroneusResetEnv = { |track, env|
+    var defaults;
+    if(~erroneusEnvValidTrack.value(track, env), {
+        defaults = ~erroneusDefaultParams.value(track);
+        ~erroneusEnvParamFields.do({ |field|
+            var name = ~erroneusEnvParamName.value(env, field);
+            ~erroneusSetParam.value(track, name, defaults[name]);
+        });
+        ~erroneusNotifyEnvs.value;
+    });
+};
+
 ~erroneusTrackParams = Array.fill(4, { |i| ~erroneusDefaultParams.value(i) });
 ~erroneusRecordParam = { |track, key, value|
     if(track.isInteger and: { track >= 0 and: { track < 4 } }, {
@@ -187,7 +341,10 @@
 ~erroneusInsertOff = { (id: \off, name: "Off", params: [], bands: [], switches: []) };
 // Chain order: earlier slots process the track bus first.
 ~erroneusInsertSlots = [
-    (kind: \filter, label: "Filter", file: "erroneus-filter.scd", defaultId: \multimode, modules: [~erroneusInsertOff.value]),
+    // modControls: controls every module of the slot has, mapped to the track's
+    // insert modulation bus channels in order (see ~erroneusModTargetFilterCutoff).
+    (kind: \filter, label: "Filter", file: "erroneus-filter.scd", defaultId: \multimode, modules: [~erroneusInsertOff.value],
+        modControls: [\cutoffMod]),
     (kind: \eq, label: "EQ", file: "erroneus-eq.scd", defaultId: \eq550, modules: [~erroneusInsertOff.value])
 ];
 ~erroneusInsertKinds = ~erroneusInsertSlots.collect(_[\kind]);
@@ -269,10 +426,20 @@
             if(old.notNil, { old.free; });
             ~erroneusInsertSynths[kind][track] = module[\defName] !? { |defName|
                 Synth.after(target, defName,
-                    [\bus, ~erroneusTrackBuses[track].index] ++ settings.asKeyValuePairs)
+                    [\bus, ~erroneusTrackBuses[track].index] ++ settings.asKeyValuePairs
+                    ++ ~erroneusInsertModMap.value(kind, track))
             };
         });
     });
+};
+
+// Synth arguments mapping a slot's modulation controls to the track's bus
+// ("c<index>" maps a control to a control bus when the synth starts).
+~erroneusInsertModMap = { |kind, track|
+    var controls = ~erroneusInsertSlot.value(kind)[\modControls] ? [];
+    if(~erroneusInsertModBuses.isNil, { [] }, {
+        controls.collect({ |key, i| [key, "c" ++ (~erroneusInsertModBuses[track].index + i)] }).flatten
+    })
 };
 
 ~erroneusValidInsert = { |kind, track|
@@ -559,19 +726,28 @@
          mod2Wave = 2, mod2Target = 0, mod2Rate = 0.30, mod2Depth = 0, mod2SyncDivision = 0,
          mod3Wave = 3, mod3Target = 0, mod3Rate = 0.60, mod3Depth = 0, mod3SyncDivision = 0,
          mod4Wave = 4, mod4Target = 0, mod4Rate = 1.00, mod4Depth = 0, mod4SyncDivision = 0,
+         env1Target = 0, env1Depth = 1, env1Trigger = 0, env1Division = 1, env1Rate = 0.5, env1Sync = 1,
+         env1Attack = 0.25, env1Decay = 1, env1Sustain = 0.5, env1Release = 1, env1Gate = 2,
+         env2Target = 0, env2Depth = 1, env2Trigger = 0, env2Division = 2, env2Rate = 0.5, env2Sync = 1,
+         env2Attack = 0.25, env2Decay = 1, env2Sustain = 0.5, env2Release = 1, env2Gate = 2,
+         env3Target = 0, env3Depth = 1, env3Trigger = 0, env3Division = 4, env3Rate = 0.5, env3Sync = 1,
+         env3Attack = 0.25, env3Decay = 1, env3Sustain = 0.5, env3Release = 1, env3Gate = 2,
+         env4Target = 0, env4Depth = 1, env4Trigger = 0, env4Division = 0.5, env4Rate = 0.5, env4Sync = 1,
+         env4Attack = 0.25, env4Decay = 1, env4Sustain = 0.5, env4Release = 1, env4Gate = 2,
          seqOn = 0, seqTimeBuf = 0, seqParamBuf = 0, seqBeats = 4, bpm = 120, playheadEnabled = 0,
          regionBuf = 0, regionCumBuf = 0, regionCount = 0, directRate = 1, fadeInMs = 2, fadeOutMs = 2,
-         onsetBuf = 0, onsetCount = 0, driftSnap = 0|
+         onsetBuf = 0, onsetCount = 0, driftSnap = 0,
+         insertModBus = 0|
 
         var material, sampleDirect;
         var sampleGrains, stemFrame, readFrame;
         var samplePhase, activeBuf, activeRightBuf, sampleOn, phase, readPos;
         var loopPhase, loopTrigger, syncedFrame, retriggerFrame, retriggerGate, sampleFrames, playbackGate;
-        var grainTrigger, freeGrainTrigger, beatPhase, barPhase, gridPhase, gridTrigger;
+        var grainTrigger, freeGrainTrigger, barPhase, gridTrigger;
         var clockSignals, clockReset, clockGate;
         var granular, sound, ring, colored;
         var outputSignal, drift, driftPos, onsetIdx, onsetLo, onsetHi, onsetLoPos, onsetHiPos, snappedPos;
-        var waveSignal, modFor, m1, m2, m3, m4;
+        var waveSignal, modFor, modAmount, m1, m2, m3, m4, envSignal, envs, envSeqTrig, grainSyncDivision, gridTick;
         var effectivePosition, effectiveScan, effectiveSpray, effectiveDensity;
         var effectiveDuration, effectivePitch, effectiveGrainMix;
         var effectiveRingMix, effectiveRoot, effectiveRingTime;
@@ -587,75 +763,9 @@
         // All four tracks read a single server-owned phase timeline.
         // Ordered clock node supplies current-block samples on these buses.
         clockSignals = In.ar(clockPhaseBus, 5);
-        beatPhase = clockSignals[0];
         barPhase = clockSignals[1];
         clockReset = A2K.kr(clockSignals[2]);
         clockGate = A2K.kr(clockSignals[3]);
-
-        // Four modulators per track. Default Hz mode stays unchanged.
-        // Sync divisions are cycles per bar: 1=whole, 4=quarter, 16=sixteenth.
-        // Grid-derived phase locks periodic waves; random/envelope shapes
-        // receive grid-derived triggers. No separate per-track tempo oscillator.
-        waveSignal = { |hz, shape, syncDivision|
-            var rate, freeEnvelope, freeWave, syncPhase, syncTrigger;
-            var stepRandom, syncEnvelope, syncWave;
-            rate = hz.clip(0.03, 20);
-            freeEnvelope = Decay2.kr(
-                Impulse.kr(rate), 0.008, (0.40 / rate).clip(0.015, 2.0)
-            ).clip(0, 1);
-            freeWave = Select.kr(shape.clip(0, 4), [
-                SinOsc.kr(rate), LFTri.kr(rate),
-                LFNoise0.kr(rate), LFNoise1.kr(rate),
-                freeEnvelope
-            ]);
-            syncPhase = A2K.kr((barPhase * syncDivision.clip(1, 16)).frac);
-            syncTrigger = (
-                ((HPZ1.kr(syncPhase) < (-0.1)) + clockReset).clip(0, 1)
-                * clockGate
-            );
-            stepRandom = TRand.kr(-1, 1, syncTrigger);
-            syncEnvelope = Decay2.kr(syncTrigger, 0.008, 0.15).clip(0, 1);
-            syncWave = Select.kr(shape.clip(0, 4), [
-                (syncPhase * 6.283185307179586).sin,
-                1 - ((syncPhase * 4) - 2).abs,
-                stepRandom,
-                Lag.kr(stepRandom, 0.12),
-                syncEnvelope
-            ]);
-            Select.kr(syncDivision > 0, [freeWave, syncWave])
-        };
-
-        m1 = waveSignal.value(mod1Rate, mod1Wave, mod1SyncDivision) * mod1Depth.clip(0, 1);
-        m2 = waveSignal.value(mod2Rate, mod2Wave, mod2SyncDivision) * mod2Depth.clip(0, 1);
-        m3 = waveSignal.value(mod3Rate, mod3Wave, mod3SyncDivision) * mod3Depth.clip(0, 1);
-        m4 = waveSignal.value(mod4Rate, mod4Wave, mod4SyncDivision) * mod4Depth.clip(0, 1);
-
-        // Each modulator routes to exactly one destination; different
-        // modulators may share a destination, and sums are bounded.
-        // A target of zero disables routing. Depth defaults to zero.
-        modFor = { |destination|
-            (
-                (m1 * ((mod1Target - destination).abs < 0.5))
-                + (m2 * ((mod2Target - destination).abs < 0.5))
-                + (m3 * ((mod3Target - destination).abs < 0.5))
-                + (m4 * ((mod4Target - destination).abs < 0.5))
-            ).clip(-1, 1)
-        };
-
-        // Target IDs match the GUI. Audio-safe domains are retained.
-        // Frequencies/time/rate use multiplicative octave scaling.
-        effectivePosition = (position + (modFor.value(1) * 0.30)).wrap(0, 1);
-        effectiveDensity = (density + (modFor.value(2) * 20)).clip(0, 40);
-        effectiveDuration = (grainDur * (2 ** (modFor.value(3) * 2))).clip(0.018, 1.3);
-        effectivePitch = (pitch * (2 ** modFor.value(4))).clip(-4, 4);
-        effectiveScan = (scanHz + (modFor.value(5) * 0.08)).clip(-0.25, 0.25);
-        effectiveSpray = (spray + (modFor.value(6) * 0.12)).clip(0, 0.35);
-        effectiveGrainMix = (grainMix + (modFor.value(7) * 0.50)).clip(0, 1);
-        effectiveRingMix = (ringMix + (modFor.value(8) * 0.50)).clip(0, 1);
-        effectiveRoot = (root * (2 ** (modFor.value(9) * 1.5))).clip(40, 12000);
-        effectiveRingTime = (ringTime * (2 ** (modFor.value(10) * 2))).clip(0.02, 0.8);
-        effectiveDrive = (drive + (modFor.value(11) * 0.50)).clip(0, 1);
-        effectiveSpace = (space + (modFor.value(12) * 0.50)).clip(0, 1);
 
         // Sample L/R are separate mono file buffers so GrainBuf can read both
         // channels with identical onset and position. For a mono sample the
@@ -834,6 +944,8 @@
             seqEnv = Lag.ar(seqGate, 0.002) * seqRow[3];
             seqFrame = seqRawFrame.clip(0, sampleFrames - 1);
             seqGrainRatio = Select.kr(seqActive, [1, seqRatio]);
+            // Envelopes on the Sequence trigger fire with each played step, not rests.
+            envSeqTrig = seqTrig * seqActive * (seqRow[6] > 0.5);
             readFrame = Select.ar(seqActive, [readFrame, seqFrame]);
             playbackGate = Select.ar(seqActive, [playbackGate, seqEnv * clockSignals[3]]);
         }, {
@@ -842,7 +954,122 @@
             seqEnv = DC.ar(1);
             seqFrame = DC.ar(0);
             seqGrainRatio = 1;
+            envSeqTrig = 0;
         });
+        // Four modulators per track. Default Hz mode stays unchanged.
+        // Sync divisions are cycles per bar: 1=whole, 4=quarter, 16=sixteenth.
+        // Grid-derived phase locks periodic waves; random/envelope shapes
+        // receive grid-derived triggers. No separate per-track tempo oscillator.
+        waveSignal = { |hz, shape, syncDivision|
+            var rate, freeEnvelope, freeWave, syncPhase, syncTrigger;
+            var stepRandom, syncEnvelope, syncWave;
+            rate = hz.clip(0.03, 20);
+            freeEnvelope = Decay2.kr(
+                Impulse.kr(rate), 0.008, (0.40 / rate).clip(0.015, 2.0)
+            ).clip(0, 1);
+            freeWave = Select.kr(shape.clip(0, 4), [
+                SinOsc.kr(rate), LFTri.kr(rate),
+                LFNoise0.kr(rate), LFNoise1.kr(rate),
+                freeEnvelope
+            ]);
+            syncPhase = A2K.kr((barPhase * syncDivision.clip(1, 16)).frac);
+            syncTrigger = (
+                ((HPZ1.kr(syncPhase) < (-0.1)) + clockReset).clip(0, 1)
+                * clockGate
+            );
+            stepRandom = TRand.kr(-1, 1, syncTrigger);
+            syncEnvelope = Decay2.kr(syncTrigger, 0.008, 0.15).clip(0, 1);
+            syncWave = Select.kr(shape.clip(0, 4), [
+                (syncPhase * 6.283185307179586).sin,
+                1 - ((syncPhase * 4) - 2).abs,
+                stepRandom,
+                Lag.kr(stepRandom, 0.12),
+                syncEnvelope
+            ]);
+            Select.kr(syncDivision > 0, [freeWave, syncWave])
+        };
+
+        m1 = waveSignal.value(mod1Rate, mod1Wave, mod1SyncDivision) * mod1Depth.clip(0, 1);
+        m2 = waveSignal.value(mod2Rate, mod2Wave, mod2SyncDivision) * mod2Depth.clip(0, 1);
+        m3 = waveSignal.value(mod3Rate, mod3Wave, mod3SyncDivision) * mod3Depth.clip(0, 1);
+        m4 = waveSignal.value(mod4Rate, mod4Wave, mod4SyncDivision) * mod4Depth.clip(0, 1);
+
+        // Four ADSR envelopes (see ~erroneusEnvParamFields). Clock triggers
+        // come from the shared 64-beat phase, so they line up across tracks,
+        // stop while paused and land on the downbeat after a reset; every
+        // supported interval divides 64 beats. Synced times are beats,
+        // scaled to seconds at the current tempo.
+        envSignal = { |trigger, division, hz, sync, attack, decay, sustain, release, gateLen|
+            var clockIndex, trig, scale, gate;
+            clockIndex = (A2K.kr(clockSignals[4]) * division.clip(0.25, 16) / 4).floor;
+            trig = Select.kr(trigger.clip(0, 2).round, [
+                (Changed.kr(clockIndex) + clockReset).clip(0, 1) * clockGate,
+                Impulse.kr(hz.clip(0.03, 20)),
+                envSeqTrig
+            ]);
+            scale = Select.kr(sync > 0.5, [1, 60 / bpm.clip(30, 300)]);
+            // The gate is held for gateLen after each trigger. It drops for the
+            // trigger's own block so a trigger arriving while the gate is still
+            // held restarts the attack (from the current level, no click).
+            gate = (Sweep.kr(trig) < (gateLen.clip(0.001, 16) * scale))
+                * (PulseCount.kr(trig) > 0) * (1 - trig);
+            EnvGen.kr(
+                Env.adsr(attack.clip(0.001, 16), decay.clip(0.001, 16), sustain.clip(0, 1), release.clip(0.001, 16)),
+                gate, timeScale: scale
+            )
+        };
+        envs = [
+            [env1Target, env1Depth, env1Trigger, env1Division, env1Rate, env1Sync, env1Attack, env1Decay, env1Sustain, env1Release, env1Gate],
+            [env2Target, env2Depth, env2Trigger, env2Division, env2Rate, env2Sync, env2Attack, env2Decay, env2Sustain, env2Release, env2Gate],
+            [env3Target, env3Depth, env3Trigger, env3Division, env3Rate, env3Sync, env3Attack, env3Decay, env3Sustain, env3Release, env3Gate],
+            [env4Target, env4Depth, env4Trigger, env4Division, env4Rate, env4Sync, env4Attack, env4Decay, env4Sustain, env4Release, env4Gate]
+        ].collect({ |e|
+            [e[0], envSignal.value(*e[2..]) * e[1].clip(-1, 1)]
+        });
+
+        // Each modulator and envelope routes to exactly one destination;
+        // several may share a destination, and sums are bounded.
+        // A target of zero disables routing. Modulator depth defaults to zero.
+        modFor = { |destination|
+            (
+                (m1 * ((mod1Target - destination).abs < 0.5))
+                + (m2 * ((mod2Target - destination).abs < 0.5))
+                + (m3 * ((mod3Target - destination).abs < 0.5))
+                + (m4 * ((mod4Target - destination).abs < 0.5))
+                + envs.sum({ |e| e[1] * ((e[0] - destination).abs < 0.5) })
+            ).clip(-1, 1)
+        };
+
+        // Target IDs match the GUI. Audio-safe domains are retained.
+        // Frequencies/time/rate use multiplicative octave scaling.
+        // modAmount: the destination's summed modulation (-1..1) times its
+        // per-track full-depth range (\modRange<id>, see ~erroneusModDestinations).
+        modAmount = { |destination|
+            var d = ~erroneusModDestinations[destination - 1];
+            modFor.value(destination)
+                * ~erroneusModRangeName.value(destination).kr(d[\range]).clip(d[\lo], d[\hi])
+        };
+        effectivePosition = (position + modAmount.value(1)).wrap(0, 1);
+        effectiveDensity = (density + modAmount.value(2)).clip(0, 40);
+        effectiveDuration = (grainDur * (2 ** modAmount.value(3))).clip(0.018, 1.3);
+        effectivePitch = (pitch * (2 ** modAmount.value(4))).clip(-4, 4);
+        effectiveScan = (scanHz + modAmount.value(5)).clip(-0.25, 0.25);
+        effectiveSpray = (spray + modAmount.value(6)).clip(0, 0.35);
+        effectiveGrainMix = (grainMix + modAmount.value(7)).clip(0, 1);
+        effectiveRingMix = (ringMix + modAmount.value(8)).clip(0, 1);
+        effectiveRoot = (root * (2 ** modAmount.value(9))).clip(40, 12000);
+        effectiveRingTime = (ringTime * (2 ** modAmount.value(10))).clip(0.02, 0.8);
+        effectiveDrive = (drive + modAmount.value(11)).clip(0, 1);
+        effectiveSpace = (space + modAmount.value(12)).clip(0, 1);
+        // Grain sync moves the synced grid by up to four doublings or halvings
+        // (1 <-> 16 grains per beat) in whole steps. Free grains (division 0)
+        // stay free: modulation cannot switch the grain clock on or off.
+        grainSyncDivision = 2 ** (clockDivision.clip(1, 16).log2
+            + modAmount.value(~erroneusModTargetGrainSync).round).clip(0, 4);
+        // Destinations applied in insert synths, which run after this synth in
+        // the same block. The engine always passes its own bus here.
+        Out.kr(insertModBus, [modAmount.value(~erroneusModTargetFilterCutoff)]);
+
         // Stereo direct playback is not a doubled first channel.
         // Both buffers share one frame cursor and the original rate correction.
         sampleDirect = [
@@ -874,9 +1101,13 @@
         // Shared phase from the clock Synth preceding every track in the
         // same node group. Audio-rate grid triggers align across all tracks.
         // Division = 0 keeps the original probabilistic free-running grains.
-        gridPhase = (beatPhase * clockDivision.clip(0, 16)).frac;
+        // The grid counts sixteenth-beat ticks of the 64-beat phase and fires
+        // on the ticks the current division lands on. Divisions are nested
+        // powers of two, so a change (by hand or by modulation) moves to the
+        // new grid at the next tick without an extra or a lost trigger.
+        gridTick = (clockSignals[4] * 16).floor;
         gridTrigger = (
-            ((HPZ1.ar(gridPhase) < (-0.1)) + clockSignals[2]).clip(0, 1)
+            ((Changed.ar(gridTick) * ((gridTick % (16 / grainSyncDivision)) < 0.5)) + clockSignals[2]).clip(0, 1)
             * clockSignals[3]
         );
         freeGrainTrigger = Dust.kr(
@@ -1299,6 +1530,10 @@
         ~erroneusTrackBuses.do(_.free);
         ~erroneusTrackBuses = nil;
     });
+    if(~erroneusInsertModBuses.notNil, {
+        ~erroneusInsertModBuses.do(_.free);
+        ~erroneusInsertModBuses = nil;
+    });
     ~erroneusMetronome = nil;
     ~erroneusMaster = nil;
     if(~erroneusMixBus.notNil, {
@@ -1403,6 +1638,7 @@
             ~erroneusInsertResetStates.value;
             ~erroneusMetronomeLevel = 0;
             ~erroneusTrackBuses = Array.fill(4, { Bus.audio(s, 2) });
+            ~erroneusInsertModBuses = Array.fill(4, { Bus.control(s, 1) });
             ~erroneusClockPhaseBus = Bus.audio(s, 5);
             ~erroneusMixBus = Bus.audio(s, 2);
             ~erroneusGroup = Group.head(s);
@@ -1415,6 +1651,7 @@
             ~erroneusTracks = Array.fill(4, { |i|
                 Synth.tail(~erroneusGroup, \erroneusTrack, [
                     \out, ~erroneusTrackBuses[i].index,
+                    \insertModBus, ~erroneusInsertModBuses[i].index,
                     \clockPhaseBus, ~erroneusClockPhaseBus.index,
                     \sampleBuf, ~erroneusIdleBuffers[i].bufnum,
                     \sampleRightBuf, ~erroneusIdleBuffers[i].bufnum,

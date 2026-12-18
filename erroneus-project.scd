@@ -240,7 +240,7 @@
 };
 
 ~erroneusProjectNormalizeTrack = { |raw, track|
-    var get, defaults, sample, playback, onsets, mods, params, mode, beats, division;
+    var get, defaults, sample, playback, onsets, mods, envs, modRanges, params, mode, beats, division;
     get = { |d, k| ~erroneusProjGet.value(d, k) };
     defaults = ~erroneusDefaultParams.value(track);
 
@@ -267,11 +267,34 @@
         sync = ~erroneusProjInt.value(get.(m, \syncDivision), 0);
         (
             wave: ~erroneusProjInt.value(get.(m, \wave), d.(\wave), 0, 4),
-            target: ~erroneusProjInt.value(get.(m, \target), d.(\target), 0, 12),
+            target: ~erroneusProjInt.value(get.(m, \target), d.(\target), 0, ~erroneusModTargetMax),
             rate: ~erroneusProjFloat.value(get.(m, \rate), d.(\rate).asFloat, 0.03, 20),
             depth: ~erroneusProjFloat.value(get.(m, \depth), d.(\depth).asFloat, 0, 1),
             syncDivision: if(~erroneusModSyncDivisions.includes(sync), sync, 0)
         )
+    });
+
+    // Envelopes: a missing or invalid field keeps its default. Times are
+    // normalized in the envelope's own unit, so synced times snap to beat steps.
+    envs = 4.collect({ |env|
+        var e = ~erroneusProjList.value(get.(raw, \envs))[env];
+        var out = ();
+        var sync = ~erroneusEnvNormalize.value(\sync, ~erroneusProjNum.value(get.(e, \sync), nil))
+            ? defaults[~erroneusEnvParamName.value(env, \sync)];
+        ~erroneusEnvParamFields.do({ |field|
+            out[field] = if(field == \sync, { sync }, {
+                ~erroneusEnvNormalize.value(field, ~erroneusProjNum.value(get.(e, field), nil), sync)
+                    ? defaults[~erroneusEnvParamName.value(env, field)]
+            });
+        });
+        out
+    });
+
+    // Destination ranges, stored by destination key; missing or invalid ones keep their default.
+    modRanges = ();
+    ~erroneusModDestinations.do({ |d, i|
+        modRanges[d[\key]] = ~erroneusModRangeNormalize.value(i + 1,
+            ~erroneusProjNum.value(get.(get.(raw, \modRanges), d[\key]), nil)) ? d[\range];
     });
 
     playback = get.(raw, \playback);
@@ -290,6 +313,8 @@
         grainDivision: if(~erroneusClockDivisions.includes(division), division, 0),
         params: params,
         mods: mods,
+        envs: envs,
+        modRanges: modRanges,
         playback: (
             mode: if(~erroneusProjectModeNames.includes(mode), mode, \free),
             beats: beats,
@@ -429,6 +454,14 @@
                     ~erroneusModParamFields.do({ |f| m[f] = params[~erroneusModParamName.value(slot, f)]; });
                     m
                 }),
+                modRanges: ~erroneusModDestinations.collect({ |d, i|
+                    [d[\key], params[~erroneusModRangeName.value(i + 1)]]
+                }).flatten.asEvent,
+                envs: 4.collect({ |env|
+                    var e = ();
+                    ~erroneusEnvParamFields.do({ |f| e[f] = params[~erroneusEnvParamName.value(env, f)]; });
+                    e
+                }),
                 playback: (
                     mode: ~erroneusProjectModeNames[(~erroneusPlaybackModes !? { |a| a[t] }) ? 0],
                     beats: (~erroneusPlaybackBeats !? { |a| a[t] }) ? 4,
@@ -547,6 +580,12 @@
         if(~erroneusModStates.notNil, {
             [\wave, \target, \rate, \depth].do({ |f| ~erroneusModStates[t][slot][f] = m[f]; });
         });
+    });
+    ~erroneusModDestinations.do({ |d, i|
+        ~erroneusSetParam.value(t, ~erroneusModRangeName.value(i + 1), track[\modRanges][d[\key]]);
+    });
+    track[\envs].do({ |e, env|
+        ~erroneusEnvParamFields.do({ |f| ~erroneusSetParam.value(t, ~erroneusEnvParamName.value(env, f), e[f]); });
     });
     [~erroneusMainValues, ~erroneusGuiValues].do({ |cache|
         if(cache.notNil, { ~erroneusParamKeys.do({ |k| cache[t][k] = track[\params][k]; }); });
