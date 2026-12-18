@@ -33,6 +33,15 @@ To capture again: `aseqdump -p "Akai MPD32"`.
 - **Some presets send MIDI clock continuously** (an earlier preset did, with no Start/Stop; preset 21 does not). The internal clock is the only timing authority (see ARCHITECTURE.md), so the adapter must drop incoming clock until external sync is implemented on purpose.
 - **Pad velocity works, but sensitivity is a unit setting and can be high.** Full Level was off. With lowered sensitivity, 95 hits ranged 5–127 (median 48, 13% at 127). In preset 21, 57 of 100 hits were 127, so sensitivity appears to be stored per preset. A gentle velocity curve in software may still help in the 64–111 range.
 
-## Presets cannot be written from the computer
+## Writing presets from the computer
 
-The MPD32's preset SysEx format is undocumented. Akai's Vyzex editor is the official way to edit presets, and no reverse-engineered format for this model turned up. To avoid corrupting presets, edit them on the unit itself rather than sending guessed SysEx. The adapter's map should follow whichever preset is in use (currently 21).
+The MPD32's preset SysEx format is undocumented. Akai's Vyzex editor is the official way to edit presets, and no reverse-engineered format for this model turned up. Never send guessed SysEx to the unit, since it can overwrite presets. Until writing presets is worked out, edit them on the unit itself; the adapter's map should follow whichever preset is in use (currently 21).
+
+Decoding the unit's own dumps looks feasible and is planned:
+
+1. Back up every preset. Global mode has a SysEx TX option that sends a preset out over USB, and capturing it only listens.
+2. Change one setting on the unit at a time, dump again and compare, to find each setting's byte position and encoding. Akai's message layout on sibling models (e.g. the MPK261 notes at github.com/nsmith-/mpk2) is a guide, but every byte must be confirmed against MPD32 dumps.
+3. Find the byte that holds the preset slot number. On sibling models, sending a dump back writes to the slot it came from.
+4. Test writes in order of risk: an unchanged backup to its own slot, then an edited dump to an unused slot. Watch for a checksum, and for a load command byte that differs from the dump's.
+
+If this works, the Erroneus preset can be kept in the repo as a SysEx file.
