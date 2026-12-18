@@ -122,6 +122,28 @@
     ~erroneusWaveformMerge.value(entry)
 };
 
+// Change sensitivity while keeping what is selected, so playback and the
+// sequence carry on instead of dropping to an empty selection. A new region
+// stays selected when at least half of it lay in the old selection; if that
+// leaves nothing (the selected regions merged into larger ones), every new
+// region touching the old selection is kept instead.
+~erroneusWaveformSetSensitivity = { |entry, sensitivity|
+    var spans, b, overlap, sel;
+    spans = entry[\selected].collect({ |i| ~erroneusWaveformRegion.value(entry, i) });
+    entry[\sensitivity] = sensitivity.clip(0, 1);
+    ~erroneusWaveformRecompute.value(entry);
+    if(spans.size > 0, {
+        b = ~erroneusWaveformBoundaries.value(entry);
+        overlap = (0 .. (b.size - 2)).collect({ |i|
+            spans.sum({ |s| (b[i + 1].min(s[1]) - b[i].max(s[0])).max(0) }) / (b[i + 1] - b[i]).max(1)
+        });
+        sel = overlap.selectIndices({ |o| o >= 0.5 });
+        if(sel.isEmpty, { sel = overlap.selectIndices({ |o| o > 0 }); });
+        entry[\selected] = sel;
+    });
+    entry
+};
+
 // --- Manual marker editing. Positions are source frames. ---
 ~erroneusWaveformAddMarker = { |entry, frame|
     frame = frame.round.asInteger.clip(1, entry[\frames] - 2);

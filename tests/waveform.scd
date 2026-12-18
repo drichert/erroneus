@@ -126,6 +126,22 @@ thisProcess.interpreter.executeFile("erroneus-waveform.scd");
         entry[\sensitivity] = 1.0;
         ~erroneusWaveformRecompute.value(entry);
         if(entry[\selected].size != 0, { Error("Recompute must clear selection").throw; });
+        // Changing sensitivity through the setter keeps the selection: regions
+        // split by new onsets stay selected, merged ones still cover it.
+        ~erroneusWaveformSelect.value(entry, 1);
+        probe = ~erroneusWaveformRegion.value(entry, 1);
+        [0.0, 1.0].do({ |s|
+            ~erroneusWaveformSetSensitivity.value(entry, s);
+            if(entry[\sensitivity] != s, { Error("Setter must store the sensitivity").throw; });
+            if(entry[\selected].size == 0, { Error("Sensitivity change must keep a selection").throw; });
+            if(entry[\selected].any({ |i|
+                var r = ~erroneusWaveformRegion.value(entry, i);
+                (r[1] <= probe[0]) or: { r[0] >= probe[1] }
+            }), { Error("Kept regions must overlap the old selection").throw; });
+        });
+        ~erroneusWaveformClearSelection.value(entry);
+        ~erroneusWaveformSetSensitivity.value(entry, 0.5);
+        if(entry[\selected].size != 0, { Error("An empty selection must stay empty").throw; });
         // Selection sets and the A/B morph, on ten equal regions.
         probe = (status: \ready, frames: 1000, onsets: (1..9) * 100, detected: (1..9) * 100, selected: Array.new);
         ~erroneusWaveformSetsInit.value(probe);
