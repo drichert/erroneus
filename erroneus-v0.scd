@@ -100,6 +100,7 @@
         ~erroneusBPM = bpm;
         if(~erroneusClock.notNil, { ~erroneusClock.set(\bpm, bpm); });
         if(~erroneusTracks.notNil, { ~erroneusTracks.do({ |t| t.set(\bpm, bpm); }); });
+        ~erroneusNotifyChange.value(\bpm, nil, bpm);
         ~erroneusNotifyTransport.value;
     }, {
         "Erroneus BPM must be between 30 and 300.".warn;
@@ -112,6 +113,7 @@
         if(~erroneusClock.notNil, {
             ~erroneusClock.set(\running, running);
         });
+        ~erroneusNotifyChange.value(\running, nil, running);
         ~erroneusNotifyTransport.value;
     }, {
         "Clock running must be 0 (pause) or 1 (resume).".warn;
@@ -146,6 +148,7 @@
         }, {
             ~erroneusTracks[track].set(\clockDivision, division);
             ~erroneusTrackDivisions[track] = division;
+            ~erroneusNotifyChange.value(\grainDivision, track, division);
             if(~erroneusGuiRefreshGrainSync.notNil, {
                 { ~erroneusGuiRefreshGrainSync.value; }.defer;
             });
@@ -164,6 +167,7 @@
     if(~erroneusSampleValidTrack.value(track) and: { [0, 1].includes(muted) }, {
         ~erroneusTrackMutes[track] = muted;
         ~erroneusTrackOuts !? { |a| a[track].set(\mute, muted) };
+        ~erroneusNotifyChange.value(\mute, track, muted);
         {
             if(~erroneusMainRefreshMute.notNil, { ~erroneusMainRefreshMute.value; });
             if(~erroneusGuiRefreshMute.notNil, { ~erroneusGuiRefreshMute.value; });
@@ -175,17 +179,30 @@
 // The last value of every panel parameter sent to each track through
 // ~erroneusSetParam, whichever panel sent it, so a saved project holds what
 // the synths play. Direct ~erroneusTracks[i].set calls bypass the store.
-~erroneusParamKeys = [
-    \amp, \grainMix, \density, \grainDur, \pitch, \position, \scanHz,
-    \spray, \ringMix, \root, \ringTime, \drive, \space, \evolve
+// The main track parameters, in panel order: the one definition of their
+// labels, units, ranges, warps and defaults. A default may differ per track
+// (an array of four). erroneus-control.scd builds the parameter registry from
+// this table; the key lists, ranges and defaults below derive from it.
+~erroneusTrackParamSpecs = [
+    (key: \amp, label: "Level", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.25),
+    (key: \grainMix, label: "Grain mix", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.8),
+    (key: \density, label: "Grains / sec", unit: "gr/s", lo: 0, hi: 40, warp: \lin, default: [12.0, 16.0, 10.0, 19.0]),
+    (key: \grainDur, label: "Grain length", unit: "s", lo: 0.018, hi: 1.3, warp: \exp, default: 0.22),
+    (key: \pitch, label: "Grain pitch", unit: "", lo: -4, hi: 4, warp: \lin, default: [1.0, 0.5, 1.5, -0.75]),
+    (key: \position, label: "Position", unit: "file", lo: 0, hi: 1, warp: \lin, default: 0.35),
+    (key: \scanHz, label: "Scan Hz", unit: "Hz", lo: -0.2, hi: 0.2, warp: \lin, default: 0.0),
+    (key: \spray, label: "Position drift", unit: "file", lo: 0, hi: 0.25, warp: \lin, default: 0.0),
+    (key: \ringMix, label: "Resonance", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.0),
+    (key: \root, label: "Resonator Hz", unit: "Hz", lo: 40, hi: 1000, warp: \exp, default: [55.0, 80.0, 135.0, 220.0]),
+    (key: \ringTime, label: "Ring decay", unit: "s", lo: 0.02, hi: 0.8, warp: \exp, default: 0.15),
+    (key: \drive, label: "Drive", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.0),
+    (key: \space, label: "Reverb", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.0),
+    (key: \evolve, label: "Random evolve", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.0)
 ];
+~erroneusParamKeys = ~erroneusTrackParamSpecs.collect(_[\key]);
 // Panel ranges; values restored from a project file are clamped to them.
-~erroneusParamRanges = (
-    amp: [0, 1], grainMix: [0, 1], density: [0, 40], grainDur: [0.018, 1.3],
-    pitch: [-4, 4], position: [0, 1], scanHz: [-0.2, 0.2], spray: [0, 0.25],
-    ringMix: [0, 1], root: [40, 1000], ringTime: [0.02, 0.8], drive: [0, 1],
-    space: [0, 1], evolve: [0, 1]
-);
+~erroneusParamRanges = ();
+~erroneusTrackParamSpecs.do({ |p| ~erroneusParamRanges[p[\key]] = [p[\lo], p[\hi]] });
 // Modulator fields; the synth control is mod<slot+1><Field>, e.g. \mod2Rate.
 ~erroneusModParamFields = [\wave, \target, \rate, \depth, \syncDivision];
 ~erroneusModParamName = { |slot, field|
@@ -193,11 +210,9 @@
 };
 ~erroneusDefaultParams = { |track|
     var p = IdentityDictionary.new;
-    [0.25, 0.8, 15.0, 0.22, 1.0, 0.35, 0.0, 0.0, 0.0, 110.0, 0.15, 0.0, 0.0, 0.0]
-        .do({ |value, i| p[~erroneusParamKeys[i]] = value; });
-    p[\root] = [55.0, 80.0, 135.0, 220.0][track];
-    p[\density] = [12.0, 16.0, 10.0, 19.0][track];
-    p[\pitch] = [1.0, 0.5, 1.5, -0.75][track];
+    ~erroneusTrackParamSpecs.do({ |spec|
+        p[spec[\key]] = if(spec[\default].isArray, { spec[\default][track] }, { spec[\default] }).asFloat;
+    });
     4.do({ |slot|
         p[~erroneusModParamName.value(slot, \wave)] = [0, 2, 3, 4][slot];
         p[~erroneusModParamName.value(slot, \target)] = 0;
@@ -314,9 +329,12 @@
 };
 
 ~erroneusTrackParams = Array.fill(4, { |i| ~erroneusDefaultParams.value(i) });
+// Every write to the store is announced (see ~erroneusNotifyChange in
+// erroneus-control.scd), whoever made it.
 ~erroneusRecordParam = { |track, key, value|
     if(track.isInteger and: { track >= 0 and: { track < 4 } }, {
         ~erroneusTrackParams[track][key] = value;
+        ~erroneusNotifyChange.value(key, track, value);
     });
 };
 // Level lives on the track's output strip; every other parameter on the track synth.
@@ -324,8 +342,8 @@
     if(key == \amp, { ~erroneusTrackOuts !? { |a| a[track] } }, { ~erroneusTracks !? { |a| a[track] } })
 };
 ~erroneusSetParam = { |track, key, value|
-    ~erroneusRecordParam.value(track, key, value);
     ~erroneusParamNode.value(track, key).set(key, value);
+    ~erroneusRecordParam.value(track, key, value);
 };
 
 // ---- Insert slots (filter, EQ) ----
@@ -408,6 +426,18 @@
 };
 ~erroneusInsertResetStates.value;
 
+// A module parameter is addressed as <slot kind>.<param key>, e.g.
+// \'filter.cutoff', and always means the slot's current module.
+~erroneusInsertAddress = { |kind, key| (kind.asString ++ "." ++ key.asString).asSymbol };
+// Announce a slot's module and the current module's values.
+~erroneusInsertNotifyAll = { |kind, track|
+    var state = ~erroneusInsertStates[kind][track];
+    ~erroneusNotifyChange.value(kind, track, state[\module]);
+    state[\settings][state[\module]] !? { |values|
+        values.keysValuesDo({ |key, value| ~erroneusNotifyChange.value(~erroneusInsertAddress.value(kind, key), track, value) });
+    };
+};
+
 ~erroneusInsertNotify = {
     if(~erroneusMainRefreshInserts.notNil, { { ~erroneusMainRefreshInserts.value; }.defer; });
 };
@@ -454,6 +484,7 @@
         if(~erroneusInsertStates[kind][track][\module] != id, {
             ~erroneusInsertStates[kind][track][\module] = id;
             ~erroneusInsertRestart.value(kind, track);
+            ~erroneusInsertNotifyAll.value(kind, track);
         });
         ~erroneusInsertNotify.value;
     }, {
@@ -475,6 +506,7 @@
         ~erroneusInsertStates[kind][track][\settings][id][key] = value;
         if(id == ~erroneusInsertStates[kind][track][\module], {
             ~erroneusInsertSynths[kind][track] !? { |synth| synth.set(key, value) };
+            ~erroneusNotifyChange.value(~erroneusInsertAddress.value(kind, key), track, value);
         });
         ~erroneusInsertNotify.value;
     }, {
@@ -487,6 +519,7 @@
     if(~erroneusValidInsert.value(kind, track), {
         ~erroneusInsertStates[kind][track] = ~erroneusInsertDefaultState.value(kind);
         ~erroneusInsertRestart.value(kind, track);
+        ~erroneusInsertNotifyAll.value(kind, track);
         ~erroneusInsertNotify.value;
     });
 };
@@ -509,6 +542,8 @@
         ~erroneusTracks[track].set(\samplePlayback, mode, \sampleBeats, beats);
         ~erroneusPlaybackModes[track] = mode;
         ~erroneusPlaybackBeats[track] = beats;
+        ~erroneusNotifyChange.value(\playbackMode, track, mode);
+        ~erroneusNotifyChange.value(\playbackBeats, track, beats);
         ~erroneusSampleNotify.value;
     }, { "Choose track 0-3, mode 0 free / 1 sync / 2 retrigger / 3 stem / 4 sync all, and 0.25-64 power-of-two beats.".warn; });
 };
@@ -558,6 +593,7 @@
         rate = rate.clip(-2, 2);
         ~erroneusTracks[track].set(\directRate, rate);
         ~erroneusDirectRates[track] = rate;
+        ~erroneusNotifyChange.value(\directRate, track, rate);
         ~erroneusSampleNotify.value;
     }, { "Choose track 0-3 and a rate between -2 and 2.".warn; });
 };
@@ -572,6 +608,8 @@
         outMs = outMs.clip(0, 50);
         ~erroneusTracks[track].set(\fadeInMs, inMs, \fadeOutMs, outMs);
         ~erroneusEdgeFades[track] = [inMs, outMs];
+        ~erroneusNotifyChange.value(\fadeInMs, track, inMs);
+        ~erroneusNotifyChange.value(\fadeOutMs, track, outMs);
         ~erroneusSampleNotify.value;
     }, { "Choose track 0-3 and fades of 0-50 ms.".warn; });
 };
@@ -581,6 +619,7 @@
     if(~erroneusMetronome.notNil and: { level.isNumber and: { level >= 0 and: { level <= 0.15 } } }, {
         ~erroneusMetronome.set(\amp, level);
         ~erroneusMetronomeLevel = level;
+        ~erroneusNotifyChange.value(\metronome, nil, level);
         ~erroneusSampleNotify.value;
     }, { "Start engine and choose metronome level 0-0.15.".warn; });
 };
@@ -1716,6 +1755,14 @@
             "Control: ~erroneusTracks[0].set(\\scanHz, 0.02);".postln;
             "Stop: ~erroneusStop.value;".postln;
         }).play(SystemClock);
+    });
+};
+
+// The command layer: parameter registry, state access, notifications and the
+// dispatcher every control surface goes through.
+(thisProcess.nowExecutingPath !? { |p| p.dirname +/+ "erroneus-control.scd" }) !? { |path|
+    if(File.exists(path), { thisProcess.interpreter.executeFile(path) }, {
+        "erroneus-control.scd was not found beside erroneus-v0.scd; the command layer is unavailable.".warn;
     });
 };
 
