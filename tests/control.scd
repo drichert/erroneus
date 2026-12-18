@@ -44,6 +44,14 @@ try({
         var info = ~erroneusParams[key];
         if(~erroneusParamRanges[key] != [info[\lo], info[\hi]], { fail.(key ++ " project range differs from registry") });
     });
+    // Smoothing: each track synth control's lag is its registry lag.
+    ~erroneusMakeTrackDef.value.allControlNames.do({ |c|
+        var want = ~erroneusParams[c.name] !? { |e| e[\lag] } ? 0;
+        if((c.lag ? 0) != want, { fail.("control " ++ c.name ++ " lag " ++ c.lag ++ ", registry says " ++ want) });
+    });
+    if(~erroneusParams[\drive][\lag] != 0.05 or: { ~erroneusParams[\position][\lag].notNil }
+        or: { ~erroneusParams[\mod2Depth][\lag] != 0.05 } or: { ~erroneusParams[\mod2Target][\lag].notNil }, {
+        fail.("continuous controls are smoothed; position and discrete controls are not") });
     if(~erroneusParams[\pitch][\modTarget] != 4 or: { ~erroneusParams[\amp][\modTarget].notNil }, {
         fail.("modulation destination IDs") });
 
@@ -174,7 +182,27 @@ try({
     ~erroneusPerformanceKey.value(27.asAscii, 0, 27, 16777216);
     if(~erroneusTrackMutes != [1, 1, 1, 1] or: { ~erroneusClockRunning != 0 }, { fail.("Esc panics") });
 
-    "ERRONEUS_CONTROL_TEST_OK".postln;
-}, { |e| e.errorString.postln; e.dumpBackTrace; "ERROR: control test failed".postln; });
-0.exit;
+    // Rate limit: a stand-in synth records what reaches the server.
+    Routine({
+        var sent = List.new, node = IdentityDictionary(know: true).put(\set, { |self ...args| sent.add(args) });
+        try({
+            ~erroneusResetParamSends.value;
+            ~erroneusTracks = [nil, node, nil, nil];
+            ~erroneusSetParam.value(1, \drive, 0.1);
+            if(sent.size != 1, { fail.("the first value is sent at once") });
+            [0.2, 0.3, 0.4, 0.5].do({ |v| ~erroneusSetParam.value(1, \drive, v) });
+            if(~erroneusGet.value(\drive, 1) != 0.5, { fail.("the store takes every value at once") });
+            if(sent.size != 1, { fail.("values within the interval wait: " ++ sent) });
+            ~erroneusSetParam.value(1, \space, 0.7);
+            if(sent.size != 2, { fail.("each parameter has its own interval") });
+            0.1.wait;
+            if(sent.asArray != [[\drive, 0.1], [\space, 0.7], [\drive, 0.5]], {
+                fail.("after the interval only the last value is sent: " ++ sent) });
+            ~erroneusSetParam.value(1, \drive, 0.6);
+            if(sent.size != 4, { fail.("a value after a quiet interval is sent at once: " ++ sent) });
+            "ERRONEUS_CONTROL_TEST_OK".postln;
+        }, { |e| e.errorString.postln; e.dumpBackTrace; "ERROR: control test failed".postln; });
+        0.exit;
+    }).play(SystemClock);
+}, { |e| e.errorString.postln; e.dumpBackTrace; "ERROR: control test failed".postln; 0.exit; });
 )
