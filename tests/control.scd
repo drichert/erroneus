@@ -193,6 +193,35 @@ try({
     ~erroneusPerformanceKey.value(27.asAscii, 0, 27, 16777216);
     if(~erroneusTrackMutes != [1, 1, 1, 1] or: { ~erroneusClockRunning != 0 }, { fail.("Esc panics") });
 
+    // Region banks: a selection change writes the bank the track is not
+    // playing and points the track at it; while a switch is pending it
+    // rewrites the pending bank, never the one playing.
+    {
+        var writes = List.new, sets = List.new, valid = ~erroneusSampleValidTrack, spansOf = ~erroneusWaveformSelectedSpans;
+        var table = { |bank| IdentityDictionary(know: true).put(\setn, { |self, at, values| writes.add(bank) }) };
+        ~erroneusSampleValidTrack = { true };
+        ~erroneusWaveformSelectedSpans = { [[0, 100]] };
+        ~erroneusRegionBuffers = Array.fill(4, { [table.(0), table.(1)] });
+        ~erroneusRegionCumBuffers = Array.fill(4, { [table.(0), table.(1)] });
+        ~erroneusRegionCounts = Array.fill(4, 0);
+        ~erroneusTracks = Array.fill(4, { IdentityDictionary(know: true).put(\set, { |self ...args| sets.add(args) }) });
+        ~erroneusRegionResetBanks.value;
+        ~erroneusRegionPush.value(1);
+        if(writes.asArray != [1, 1] or: { sets.last != [\regionCount1, 1, \regionBank, 1] }, {
+            fail.("the first change writes bank 1: " ++ [writes, sets]) });
+        ~erroneusRegionPush.value(1);
+        if(writes.asArray != [1, 1, 1, 1], { fail.("a pending bank is rewritten, not the playing one: " ++ writes) });
+        ~erroneusRegionActiveBank[1] = 1;  // the track reports the switch
+        ~erroneusRegionPush.value(1);
+        if(writes.last != 0 or: { sets.last != [\regionCount, 1, \regionBank, 0] }, {
+            fail.("after the switch bank 0 is written: " ++ [writes, sets]) });
+        if(~erroneusRegionTable.value([[0, 100]]).size != 128 or: { ~erroneusRegionTable.value([[0, 100]])[2] != ~erroneusRegionPad }, {
+            fail.("region tables are padded past the last pair") });
+        ~erroneusSampleValidTrack = valid;
+        ~erroneusWaveformSelectedSpans = spansOf;
+        ~erroneusTracks = Array.fill(4, nil);
+    }.value;
+
     // Rate limit: a stand-in synth records what reaches the server.
     Routine({
         var sent = List.new, node = IdentityDictionary(know: true).put(\set, { |self ...args| sent.add(args) });

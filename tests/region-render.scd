@@ -3,7 +3,7 @@
 // beat is 0.5 s. The strip's limiter delays output by 2 x 10 ms lookahead.
 (
 var rate = 48000, lat = 0.02, fail = { |m| Error(m).throw };
-var dir, wavPath, render, rms, zc, peak, snd, a, b, hard, soft, joint, body, start, end;
+var dir, wavPath, quadPath, render, rms, zc, peak, jump, snd, a, b, hard, soft, joint, body, start, end, q, bank1, steady;
 try({
     ~erroneusCompileOnly = true;
     thisProcess.interpreter.executeFile("erroneus-v0.scd");
@@ -17,11 +17,23 @@ try({
         file = SoundFile.new.headerFormat_("WAV").sampleFormat_("float").numChannels_(1).sampleRate_(rate);
         file.openWrite(wavPath); file.writeData(data); file.close;
     }.value;
+    // Second source, 1 s: four 0.25 s tones, 300, 600, 900 and 1200 Hz.
+    quadPath = dir +/+ "erroneus-region-quad.wav";
+    {
+        var data, file;
+        data = FloatArray.fill(rate, { |i| var t = i / rate;
+            sin(2pi * [300, 600, 900, 1200][(t * 4).floor.asInteger.clip(0, 3)] * t) * 0.5 });
+        file = SoundFile.new.headerFormat_("WAV").sampleFormat_("float").numChannels_(1).sampleRate_(rate);
+        file.openWrite(quadPath); file.writeData(data); file.close;
+    }.value;
+    q = (0..3).collect({ |i| [i * (rate div: 4), (i + 1) * (rate div: 4)] });
     a = [0, rate div: 4];                 // 0-0.25 s, 440 Hz
     b = [rate, rate + (rate div: 4)];     // 1-1.25 s, 1000 Hz
 
-    // Render 2 s of one track; regions are [start, end] frame pairs.
-    render = { |name, regions, args|
+    // Render 2 s of one track; regions are [start, end] frame pairs. events:
+    // extra timed score entries [time, message]; the track is node 1001 and
+    // its second bank of region tables is buffers 6 and 7. src: the file.
+    render = { |name, regions, args, events, src|
         var score, scorePath, outPath, result, file, data;
         scorePath = dir +/+ ("erroneus-region-" ++ name ++ ".osc");
         outPath = dir +/+ ("erroneus-region-" ++ name ++ ".wav");
@@ -29,22 +41,25 @@ try({
             [0.0, [\d_recv, ~erroneusMakeClockDef.value.asBytes]],
             [0.0, [\d_recv, ~erroneusMakeTrackDef.value.asBytes]],
             [0.0, [\d_recv, ~erroneusMakeTrackOutDef.value.asBytes]],
-            [0.0, [\b_allocRead, 0, wavPath]],
+            [0.0, [\b_allocRead, 0, src ? wavPath]],
             [0.0, [\b_alloc, 1, 1024]],
             [0.0, [\b_alloc, 2, 1024 * 8]],
             [0.0, [\b_alloc, 4, 128]],
             [0.0, [\b_setn, 4, 0, regions.size * 2] ++ regions.flatten],
             [0.0, [\b_alloc, 5, 65]],
             [0.0, [\b_setn, 5, 0, 65] ++ ~erroneusRegionCumulative.value(regions)],
+            [0.0, [\b_alloc, 6, 128]],
+            [0.0, [\b_alloc, 7, 65]],
             [0.0, [\g_new, 1]],
             [0.0, [\s_new, \erroneusClock, 1000, 0, 1, \phaseBus, 10, \bpm, 120]],
             [0.01, [\s_new, \erroneusTrackOut, 1002, 1, 1, \in, 20, \out, 0, \amp, 0.5]],
             [0.01, [\s_new, \erroneusTrack, 1001, 2, 1002, \out, 20, \clockPhaseBus, 10,
                 \sampleBuf, 0, \sampleRightBuf, 0, \loaded, 1, \grainMix, 0, \ringMix, 0,
                 \drive, 0, \space, 0, \seqTimeBuf, 1, \seqParamBuf, 2, \bpm, 120,
-                \regionBuf, 4, \regionCumBuf, 5, \regionCount, regions.size] ++ args],
+                \regionBuf, 4, \regionCumBuf, 5, \regionCount, regions.size,
+                \regionBuf1, 6, \regionCumBuf1, 7] ++ args],
             [2.0, [\c_set, 0, 0]]
-        ]);
+        ] ++ (events ? []));
         score.writeOSCFile(scorePath);
         result = ("scsynth -N" + scorePath.quote + "_" + outPath.quote + rate
             + "WAV float -i 2 -o 2 -m 131072 > /dev/null 2>&1").systemCmd;
@@ -71,6 +86,17 @@ try({
     peak = { |snd, t0, t1|
         ((t0 + lat) * rate).asInteger.to(((t1 + lat) * rate).asInteger - 1).collect({ |i| snd[i].abs }).maxItem
     };
+
+    // Largest step between neighbouring samples: a jump in the waveform.
+    jump = { |snd, t0, t1|
+        ((t0 + lat) * rate).asInteger.to(((t1 + lat) * rate).asInteger - 1).collect({ |i| (snd[i] - snd[i - 1]).abs }).maxItem
+    };
+    // The engine's selection change: write bank 1, then point the track at it.
+    bank1 = { |t, regions| [
+        [t, [\b_setn, 6, 0, 128] ++ ~erroneusRegionTable.value(regions)],
+        [t, [\b_setn, 7, 0, 65] ++ ~erroneusRegionCumulative.value(regions)],
+        [t, [\n_set, 1001, \regionCount1, regions.size, \regionBank, 1]]
+    ] };
 
     // 1. Retrigger cycles the regions, one per 0.25 s loop: B, A, B from 0.25 s.
     snd = render.value("cycle", [a, b], [\samplePlayback, 2, \sampleBeats, 0.5]);
@@ -140,6 +166,56 @@ try({
     if(joint < (body * 0.8), { fail.value("adjacent regions must not fade out before the junction: " ++ joint ++ " vs " ++ body) });
     joint = peak.value(snd, 0.6252, 0.628);
     if(joint < (body * 0.8), { fail.value("adjacent regions must not fade in after the junction: " ++ joint ++ " vs " ++ body) });
+
+    // 10. A selection change in Sync (0.25 s loops, one region each) waits
+    //     for the region playing to end, then the rotation carries on through
+    //     the new selection from the region after it. Selection R0-R3, R2
+    //     playing at 0.6 s; the new selection drops R2: R2 finishes, then
+    //     R3, R0, R1.
+    snd = render.value("rotate", q, [\samplePlayback, 1, \sampleBeats, 0.5], bank1.(0.6, q[[0, 1, 3]]), quadPath);
+    steady = jump.value(snd, 0.52, 0.58);
+    if(jump.value(snd, 0.58, 0.72) > (steady * 1.5), { fail.value("a selection change must not cut the region playing") });
+    [[0.62, 0.74, 900], [0.77, 0.99, 1200], [1.02, 1.24, 300], [1.27, 1.49, 600], [1.52, 1.74, 1200]].do({ |c|
+        if((zc.value(snd, c[0], c[1]) - c[2]).abs > 40, {
+            fail.value("rotation at " ++ c[0] ++ " s should play " ++ c[2] ++ " Hz, got " ++ zc.value(snd, c[0], c[1])) });
+    });
+    // Retrigger rotates the same way.
+    snd = render.value("rotateretrig", q, [\samplePlayback, 2, \sampleBeats, 0.5], bank1.(0.6, q[[0, 1, 3]]), quadPath);
+    [[0.62, 0.74, 900], [0.77, 0.99, 1200], [1.02, 1.24, 300]].do({ |c|
+        if((zc.value(snd, c[0], c[1]) - c[2]).abs > 40, {
+            fail.value("retrigger rotation at " ++ c[0] ++ " s should play " ++ c[2] ++ " Hz, got " ++ zc.value(snd, c[0], c[1])) });
+    });
+    // Regions added after the one playing come next in file order.
+    snd = render.value("rotateadd", q[[0, 3]], [\samplePlayback, 1, \sampleBeats, 0.5], bank1.(0.1, q), quadPath);
+    [[0.02, 0.24, 300], [0.27, 0.49, 600], [0.52, 0.74, 900], [0.77, 0.99, 1200]].do({ |c|
+        if((zc.value(snd, c[0], c[1]) - c[2]).abs > 40, {
+            fail.value("added regions at " ++ c[0] ++ " s should play " ++ c[2] ++ " Hz, got " ++ zc.value(snd, c[0], c[1])) });
+    });
+
+    // 11. Free switches at its wrap: the loop over R0-R3 (from 0.01 s) keeps
+    //     playing through 0.5 s when the selection becomes R3 alone, and
+    //     from the wrap at 1.01 s it loops R3.
+    snd = render.value("freewrap", q, [\samplePlayback, 0], bank1.(0.5, q[[3]]), quadPath);
+    // (The source itself steps from 600 to 900 Hz at 0.51 s; compare with 900 Hz.)
+    steady = jump.value(snd, 0.52, 0.58);
+    if(jump.value(snd, 0.48, 0.52) > (steady * 1.5), { fail.value("a Free selection change must wait for the wrap") });
+    [[0.55, 0.7, 900], [1.05, 1.2, 1200], [1.3, 1.45, 1200]].do({ |c|
+        if((zc.value(snd, c[0], c[1]) - c[2]).abs > 40, {
+            fail.value("Free at " ++ c[0] ++ " s should play " ++ c[2] ++ " Hz, got " ++ zc.value(snd, c[0], c[1])) });
+    });
+
+    // 12. Sync All finishes its loop with the old selection: R0 then R1 in
+    //     each 0.5 s loop until 1 s, then R2 then R3.
+    snd = render.value("syncallswitch", q[[0, 1]], [\samplePlayback, 4, \sampleBeats, 1], bank1.(0.6, q[[2, 3]]), quadPath);
+    [[0.62, 0.74, 300], [0.77, 0.99, 600], [1.02, 1.24, 900], [1.27, 1.49, 1200]].do({ |c|
+        if((zc.value(snd, c[0], c[1]) - c[2]).abs > 40, {
+            fail.value("Sync All at " ++ c[0] ++ " s should play " ++ c[2] ++ " Hz, got " ++ zc.value(snd, c[0], c[1])) });
+    });
+
+    // 13. A transport reset starts the rotation at the first region.
+    snd = render.value("rotatereset", q, [\samplePlayback, 1, \sampleBeats, 0.5],
+        [[0.6, [\n_set, 1000, \t_reset, 1]]], quadPath);
+    if((zc.value(snd, 0.62, 0.84) - 300).abs > 40, { fail.value("a reset should restart at R0, got " ++ zc.value(snd, 0.62, 0.84)) });
 
     "ERRONEUS_REGION_RENDER_OK".postln;
 }, { |e| e.errorString.postln; "ERROR: region render test failed".postln; });

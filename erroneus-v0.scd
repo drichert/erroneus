@@ -616,20 +616,40 @@
     spans.do({ |span| offsets = offsets.add(offsets.last + (span[1] - span[0])); });
     offsets ++ Array.fill(~erroneusRegionMax + 1 - offsets.size, { offsets.last })
 };
+// The pairs table, padded past the last pair so a search never reads stale pairs.
+~erroneusRegionPad = 1e9;
+~erroneusRegionTable = { |spans|
+    var flat = spans.flatten;
+    flat ++ Array.fill((~erroneusRegionMax * 2) - flat.size, { ~erroneusRegionPad })
+};
+// Region tables come in two banks per track (see the track SynthDef): the
+// track plays one, ~erroneusRegionActiveBank[track] as it last reported, and
+// switches at its next boundary to ~erroneusRegionBank[track], the one last
+// written. A selection change rewrites the bank not playing: the pending one
+// if a switch is still waiting, otherwise the other one.
+~erroneusRegionCountKeys = [\regionCount, \regionCount1];
+~erroneusRegionResetBanks = {
+    ~erroneusRegionBank = Array.fill(4, 0);
+    ~erroneusRegionActiveBank = Array.fill(4, 0);
+};
+~erroneusRegionResetBanks.value;
 ~erroneusRegionPush = { |track|
-    var spans, table;
+    var spans, bank;
     if(~erroneusSampleValidTrack.value(track) and: { ~erroneusRegionBuffers.notNil }
         and: { ~erroneusRegionCumBuffers.notNil }, {
         spans = if(~erroneusWaveformSelectedSpans.notNil, {
             ~erroneusWaveformSelectedSpans.value(track)
         }, { [] });
         spans = spans.sort({ |a, b| a[0] <= b[0] }).keep(~erroneusRegionMax);
-        table = ~erroneusRegionBuffers[track];
+        bank = if(~erroneusRegionBank[track] == ~erroneusRegionActiveBank[track], {
+            1 - ~erroneusRegionActiveBank[track]
+        }, { ~erroneusRegionBank[track] });
         Server.default.makeBundle(nil, {
-            if(spans.size > 0, { table.setn(0, spans.flatten); });
-            ~erroneusRegionCumBuffers[track].setn(0, ~erroneusRegionCumulative.value(spans));
-            ~erroneusTracks[track].set(\regionCount, spans.size);
+            ~erroneusRegionBuffers[track][bank].setn(0, ~erroneusRegionTable.value(spans));
+            ~erroneusRegionCumBuffers[track][bank].setn(0, ~erroneusRegionCumulative.value(spans));
+            ~erroneusTracks[track].set(~erroneusRegionCountKeys[bank], spans.size, \regionBank, bank);
         });
+        ~erroneusRegionBank[track] = bank;
         ~erroneusRegionCounts[track] = spans.size;
     });
 };
@@ -837,6 +857,7 @@
          env4Attack = 0.25, env4Decay = 1, env4Sustain = 0.5, env4Release = 1, env4Gate = 2,
          seqOn = 0, seqTimeBuf = 0, seqParamBuf = 0, seqBeats = 4, bpm = 120, playheadEnabled = 0,
          regionBuf = 0, regionCumBuf = 0, regionCount = 0, directRate = 1, fadeInMs = 2, fadeOutMs = 2,
+         regionBuf1 = 0, regionCumBuf1 = 0, regionCount1 = 0, regionBank = 0,
          onsetBuf = 0, onsetCount = 0, driftSnap = 0,
          insertModBus = 0|
 
@@ -860,6 +881,8 @@
         var unionStart, unionEnd, rate, reverse, retriggerOffset, edgeGain;
         var readSpeed, lowMs, highMs, lowFrames, highFrames, edgeFor;
         var allTotal, allTarget, allIdx, allStart, allEnd, allFrame, allGain, joinedIn, joinedOut;
+        var feedback, stepTrigger, bankTrigger, activeBank, regionTable, regionCumTable, activeCount;
+        var nextFrom, nextIdx, currentStart, freeWrap, phaseK;
 
         // All four tracks read a single server-owned phase timeline.
         // Ordered clock node supplies current-block samples on these buses.
@@ -877,27 +900,56 @@
         activeBuf = sampleBuf;
         activeRightBuf = sampleRightBuf;
         sampleFrames = BufFrames.kr(activeBuf).max(2);
-        // Playback regions (#19). regionBuf holds regionCount [startFrame, endFrame]
-        // pairs, ascending; 0 regions means the whole file. Sync and Retrigger
-        // take one region per loop, chosen from the shared 64-beat phase, so a
-        // transport reset always starts on the first region. Free loops the
-        // span from the first region's start to the last region's end.
-        hasRegion = regionCount > 0.5;
+        // Playback regions (#19). A region table holds [startFrame, endFrame]
+        // pairs, ascending, padded with a large value; 0 regions means the
+        // whole file. Each track has two tables (bank 0: regionBuf,
+        // regionCumBuf, regionCount; bank 1: the same with 1). The engine writes
+        // the one not playing and points regionBank at it; the track switches
+        // only at a boundary, so a table never changes under the playhead: at
+        // the next loop in Sync, Retrigger and Sync All, at the loop's wrap in
+        // Free, at once in Stem (which reads no regions).
+        // Sync and Retrigger play one region per loop: the next region after
+        // the one just played, in file order, from the table in force, so a
+        // selection change lets the current region finish and the rotation
+        // carry on through the new selection. A transport reset starts on the
+        // first region. Free loops the span from the first region's start to
+        // the last region's end.
+        // feedback: [start frame of the region playing (-1: none), Free wrap].
+        feedback = LocalIn.kr(2, [-1, 0]);
         beatCount = A2K.kr(clockSignals[4]);
         loopBeats = sampleBeats.clip(0.25, 64);
-        regionIdx = ((beatCount / loopBeats).floor % regionCount.max(1)) * hasRegion;
+        stepTrigger = (Changed.kr((beatCount / loopBeats).floor) + clockReset + Impulse.kr(0)).clip(0, 1);
+        bankTrigger = Select.kr(samplePlayback.clip(0, 4), [
+            feedback[1] + Impulse.kr(0), stepTrigger, stepTrigger, 0, stepTrigger
+        ]);
+        activeBank = Select.kr((samplePlayback - 3).abs < 0.5, [Latch.kr(regionBank, bankTrigger), regionBank]);
+        regionTable = Select.kr(activeBank, [regionBuf, regionBuf1]);
+        regionCumTable = Select.kr(activeBank, [regionCumBuf, regionCumBuf1]);
+        activeCount = Select.kr(activeBank, [regionCount, regionCount1]);
+        hasRegion = activeCount > 0.5;
+        // The first region starting after the one playing; past the last, the
+        // first. IndexInBetween answers 0 below the first value.
+        nextFrom = feedback[0] + 0.5;
+        nextIdx = Select.kr(nextFrom < BufRd.kr(1, regionTable, 0, 0, 1), [
+            (IndexInBetween.kr(regionTable, nextFrom).floor / 2).floor + 1, 0
+        ]);
+        nextIdx = nextIdx * (nextIdx < activeCount) * (1 - clockReset.clip(0, 1));
+        regionIdx = Latch.kr(nextIdx, stepTrigger);
+        // After a mode change the latched region may lie past a newer table's end.
+        regionIdx = regionIdx * (regionIdx < activeCount) * hasRegion;
+        currentStart = BufRd.kr(1, regionTable, regionIdx * 2, 0, 1);
         regionStart = Select.kr(hasRegion, [
             startOffset.clip(0, 1) * sampleFrames,
-            BufRd.kr(1, regionBuf, regionIdx * 2, 0, 1)
+            currentStart
         ]).clip(0, sampleFrames - 2);
         regionEnd = Select.kr(hasRegion, [
             sampleFrames,
-            BufRd.kr(1, regionBuf, (regionIdx * 2) + 1, 0, 1)
+            BufRd.kr(1, regionTable, (regionIdx * 2) + 1, 0, 1)
         ]).clip(regionStart + 1, sampleFrames);
-        unionStart = Select.kr(hasRegion, [0, BufRd.kr(1, regionBuf, 0, 0, 1)]).clip(0, sampleFrames - 2);
+        unionStart = Select.kr(hasRegion, [0, BufRd.kr(1, regionTable, 0, 0, 1)]).clip(0, sampleFrames - 2);
         unionEnd = Select.kr(hasRegion, [
             sampleFrames,
-            BufRd.kr(1, regionBuf, ((regionCount.max(1) - 1) * 2) + 1, 0, 1)
+            BufRd.kr(1, regionTable, ((activeCount.max(1) - 1) * 2) + 1, 0, 1)
         ]).clip(unionStart + 1, sampleFrames);
         // Signed direct rate: negative plays backwards. Sync uses only its sign.
         rate = directRate.clip(-2, 2);
@@ -908,6 +960,12 @@
             BufRateScale.kr(activeBuf) * rate, unionStart, unionEnd,
             Select.kr(reverse, [unionStart, unionEnd - 1])
         );
+        // Free wraps (the position runs back) switch region tables.
+        phaseK = A2K.kr(samplePhase);
+        freeWrap = Select.kr(reverse, [HPZ1.kr(phaseK) < 0, HPZ1.kr(phaseK) > 0]);
+        LocalOut.kr([Select.kr(hasRegion, [-1, currentStart]), freeWrap]);
+        // Tell the engine which table plays, so it never writes that one.
+        SendReply.kr(Changed.kr(activeBank), '/erroneusRegionBank', [voice, activeBank]);
         // Full-file stem mode runs at native speed, independent of the clock's
         // 64-beat grid cycle. A shared reset starts all armed stems at frame 0;
         // transport pause holds their positions, with no truncated loop.
@@ -930,17 +988,17 @@
         // whole sequence is resampled to fill the loop. regionCumBuf holds the
         // offsets of the regions laid end to end. Reverse runs the sequence
         // backwards. With no regions this is the same as Sync.
-        allTotal = BufRd.kr(1, regionCumBuf, regionCount.clip(0, 64), 0, 1).max(1);
+        allTotal = BufRd.kr(1, regionCumTable, activeCount.clip(0, 64), 0, 1).max(1);
         allTarget = Select.ar(reverse, [loopPhase, 1 - loopPhase]) * allTotal;
-        allIdx = IndexInBetween.ar(regionCumBuf, allTarget).floor.clip(0, (regionCount - 1).max(0));
-        allStart = BufRd.ar(1, regionBuf, allIdx * 2, 0, 1);
-        allEnd = BufRd.ar(1, regionBuf, (allIdx * 2) + 1, 0, 1).max(allStart + 1);
-        allFrame = (allStart + allTarget - BufRd.ar(1, regionCumBuf, allIdx, 0, 1))
+        allIdx = IndexInBetween.ar(regionCumTable, allTarget).floor.clip(0, (activeCount - 1).max(0));
+        allStart = BufRd.ar(1, regionTable, allIdx * 2, 0, 1);
+        allEnd = BufRd.ar(1, regionTable, (allIdx * 2) + 1, 0, 1).max(allStart + 1);
+        allFrame = (allStart + allTarget - BufRd.ar(1, regionCumTable, allIdx, 0, 1))
             .clip(allStart, allEnd - 1);
         // No fade where a region continues straight into its neighbour, so
         // adjacent slices play through without a dip.
-        joinedIn = (allIdx > 0.5) * ((BufRd.ar(1, regionBuf, (allIdx * 2) - 1, 0, 1) - allStart).abs < 0.5);
-        joinedOut = (allIdx < (regionCount - 1.5)) * ((BufRd.ar(1, regionBuf, (allIdx * 2) + 2, 0, 1) - allEnd).abs < 0.5);
+        joinedIn = (allIdx > 0.5) * ((BufRd.ar(1, regionTable, (allIdx * 2) - 1, 0, 1) - allStart).abs < 0.5);
+        joinedOut = (allIdx < (activeCount - 1.5)) * ((BufRd.ar(1, regionTable, (allIdx * 2) + 2, 0, 1) - allEnd).abs < 0.5);
         retriggerOffset = Sweep.ar(loopTrigger,
             SampleRate.ir * BufRateScale.kr(activeBuf) * rate.abs * clockSignals[3]);
         retriggerFrame = Select.ar(reverse, [
@@ -1394,7 +1452,7 @@
         ~erroneusSampleStatus[track] = "No sample loaded";
         // Restore valid buffer IDs before any asynchronous release.
         ~erroneusTracks[track].set(
-            \loaded, 0, \regionCount, 0, \onsetCount, 0,
+            \loaded, 0, \regionCount, 0, \regionCount1, 0, \onsetCount, 0,
             \sampleBuf, ~erroneusIdleBuffers[track].bufnum,
             \sampleRightBuf, ~erroneusIdleBuffers[track].bufnum
         );
@@ -1439,7 +1497,7 @@
             \loaded, 1,
             // Old regions describe the previous file; the selection is cleared
             // when the new file's analysis replaces the old one.
-            \regionCount, 0,
+            \regionCount, 0, \regionCount1, 0,
             \onsetCount, 0
         );
         ~erroneusSampleNotify.value;
@@ -1632,11 +1690,11 @@
         ~erroneusMixBus = nil;
     });
     if(~erroneusRegionBuffers.notNil, {
-        ~erroneusRegionBuffers.do(_.free);
+        ~erroneusRegionBuffers.flatten.do(_.free);
         ~erroneusRegionBuffers = nil;
     });
     if(~erroneusRegionCumBuffers.notNil, {
-        ~erroneusRegionCumBuffers.do(_.free);
+        ~erroneusRegionCumBuffers.flatten.do(_.free);
         ~erroneusRegionCumBuffers = nil;
     });
     if(~erroneusOnsetBuffers.notNil, {
@@ -1719,8 +1777,14 @@
             ~erroneusSeqIdleBuffers = Array.fill(4, {
                 [Buffer.alloc(s, 1024, 1), Buffer.alloc(s, 1024 * 8, 1)]
             });
-            ~erroneusRegionBuffers = Array.fill(4, { Buffer.alloc(s, ~erroneusRegionMax * 2, 1) });
-            ~erroneusRegionCumBuffers = Array.fill(4, { Buffer.alloc(s, ~erroneusRegionMax + 1, 1) });
+            // Two banks of region tables per track.
+            ~erroneusRegionBuffers = Array.fill(4, { Array.fill(2, { Buffer.alloc(s, ~erroneusRegionMax * 2, 1) }) });
+            ~erroneusRegionCumBuffers = Array.fill(4, { Array.fill(2, { Buffer.alloc(s, ~erroneusRegionMax + 1, 1) }) });
+            ~erroneusRegionResetBanks.value;
+            OSCdef(\erroneusRegionBank, { |msg|
+                var track = msg[3].asInteger;
+                if(track >= 0 and: { track < 4 }, { ~erroneusRegionActiveBank[track] = msg[4].asInteger });
+            }, '/erroneusRegionBank', s.addr);
             ~erroneusOnsetBuffers = Array.fill(4, { Buffer.alloc(s, ~erroneusOnsetMax, 1) });
             s.sync;
 
@@ -1751,8 +1815,10 @@
                     \bpm, ~erroneusBPM,
                     \seqTimeBuf, ~erroneusSeqIdleBuffers[i][0].bufnum,
                     \seqParamBuf, ~erroneusSeqIdleBuffers[i][1].bufnum,
-                    \regionBuf, ~erroneusRegionBuffers[i].bufnum,
-                    \regionCumBuf, ~erroneusRegionCumBuffers[i].bufnum,
+                    \regionBuf, ~erroneusRegionBuffers[i][0].bufnum,
+                    \regionCumBuf, ~erroneusRegionCumBuffers[i][0].bufnum,
+                    \regionBuf1, ~erroneusRegionBuffers[i][1].bufnum,
+                    \regionCumBuf1, ~erroneusRegionCumBuffers[i][1].bufnum,
                     \onsetBuf, ~erroneusOnsetBuffers[i].bufnum
                 ] ++ ~erroneusTrackParams[i].asKeyValuePairs)
             });

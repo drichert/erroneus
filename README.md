@@ -199,7 +199,7 @@ Selected waveform regions decide what direct playback plays. With nothing select
 - **Free** loops from the start of the first selected region to the end of the last.
 - **Stem** ignores regions and plays the whole file.
 
-The region for a given loop comes from the shared clock, so a clock reset always starts on the first region. Up to 64 regions are used.
+Changing the selection while playing (by clicking, recalling a set or morphing) never cuts the region that's playing. Retrigger and Sync Each finish the current region and then go on with the next selected region after it in file order, so a morph sweep feels like regions joining or leaving a running rotation. Sync All finishes its loop with the old selection. Free changes at its next wrap, and Stem at once. A clock reset starts on the first region. Up to 64 regions are used.
 
 The **Rate** slider (-2 to 2, with **1** and **-1** buttons for native speed forwards and backwards) sets the direct playback speed for Free and Retrigger; a negative rate plays each region backwards from its end. Sync Each and Sync All use only its sign (Sync All then plays the sequence backwards, last region first). The **Fade in** and **Fade out** sliders (0-50 ms each, default 2) fade each region's start and end as heard, to remove clicks at cut points; 0 ("off") gives a hard cut. Playing backwards, the fade in is at the region's end in the file. Fade times are heard time in every mode, including the resampled ones. Neither affects the granular path or the step sequencer.
 
