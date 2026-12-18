@@ -13,11 +13,9 @@ thisProcess.interpreter.executeFile("erroneus-waveform.scd");
 thisProcess.interpreter.executeFile("erroneus-sequence-gui.scd");
 ~erroneusSampleGuiCompileOnly = true;
 thisProcess.interpreter.executeFile("erroneus-sample-gui.scd");
-~erroneusGuiCompileOnly = true;
-thisProcess.interpreter.executeFile("erroneus-gui.scd");
 ~erroneusMainGuiCompileOnly = true;
 thisProcess.interpreter.executeFile("erroneus-main-gui.scd");
-if(~erroneusOpenGUI.isNil, {
+if(~erroneusOpenMainGUI.isNil, {
     "ERRONEUS_GUI_SMOKE_FAILED: loader".postln;
     1.exit;
 }, {
@@ -26,57 +24,28 @@ if(~erroneusOpenGUI.isNil, {
     AppClock.sched(0.1, Routine({
         var status = 0;
         try({
-            ~erroneusOpenGUI.value;
-            if(~erroneusGuiWindow.isNil, {
-                Error("GUI did not create a window").throw;
-            });
-            if(~erroneusGuiSpecs[0][3] != 1 or: { ~erroneusGuiMakeDefaults.value(0)[\amp] != 0.25 }, {
-                Error("Track level must reach unity and default to 0.25").throw;
-            });
-            if(~erroneusMainSpecs[0][3] != 1 or: { ~erroneusMainMakeDefaults.value(0)[\amp] != 0.25 }, {
-                Error("Main track level must match the single-track panel").throw;
-            });
-            if(~erroneusGuiRows[0][1].orientation != \vertical, {
-                Error("Level fader must be vertical").throw;
-            });
-            ~erroneusGuiRows[0][1].valueAction_(0.8);
-            if((~erroneusGuiValues[0][\amp] - (-12).dbamp).abs > 0.002, {
-                Error("Fader must map position to dB-scaled gain").throw;
-            });
-            ~erroneusGuiRows[0][1].valueAction_(0);
-            if(~erroneusGuiValues[0][\amp] != 0, { Error("Fader bottom must mute").throw; });
-            ~erroneusGuiRows[0][1].valueAction_(1);
-            if(~erroneusGuiValues[0][\amp] != 1, { Error("Fader top must reach unity").throw; });
-            if(~erroneusGuiRows.size != 14, {
-                Error("Expected 14 slider rows").throw;
-            });
-            if(~erroneusGuiMakeDefaults.value(0)[\scanHz] != 0, {
-                Error("Scan must default to 0 for a stationary position").throw;
-            });
-            if(~erroneusGuiGrainSyncMenu.items.size != 6, {
-                Error("Expected free plus five grain sync choices").throw;
-            });
-            ~erroneusGuiSelectedTrack = 1;
-            ~erroneusGuiRefresh.value;
-            if(~erroneusGuiGrainSyncMenu.value != 3 or: { ~erroneusGuiRows[2][1].enabled }, {
-                Error("Synced track must show sixteenths and disable density").throw;
-            });
-            ~erroneusGuiSelectedTrack = 0;
-            ~erroneusGuiRefresh.value;
-            if(~erroneusGuiGrainSyncMenu.value != 0 or: { ~erroneusGuiRows[2][1].enabled.not }, {
-                Error("Free track must restore density slider").throw;
-            });
-            ~erroneusGuiTempoBox.valueAction_(137.5);
-            if(~erroneusBPM != 137.5, { Error("Tempo GUI did not update master BPM").throw; });
-            ~erroneusSetTempo.value(96);
-            ~erroneusGuiRefreshTransport.value;
-            if(~erroneusGuiTempoBox.value != 96, { Error("Tempo GUI did not reflect engine BPM").throw; });
-            ~erroneusGuiTransportButton.valueAction_(1);
-            if(~erroneusClockRunning != 0, { Error("Pause GUI did not stop clock").throw; });
-            ~erroneusGuiTransportButton.valueAction_(0);
-            if(~erroneusClockRunning != 1, { Error("Resume GUI did not start clock").throw; });
             ~erroneusOpenMainGUI.value;
             if(~erroneusMainWindow.isNil, { Error("Main GUI did not create a window").throw; });
+            if(~erroneusParams[\amp][\hi] != 1 or: { ~erroneusParamDefault.value(\amp, 0) != 0.25 }, {
+                Error("Track level must reach unity and default to 0.25").throw;
+            });
+            if(~erroneusParamDefault.value(\scanHz, 0) != 0, {
+                Error("Scan must default to 0 for a stationary position").throw;
+            });
+            if(~erroneusMainRows[0][0][1].orientation != \vertical, {
+                Error("Level fader must be vertical").throw;
+            });
+            ~erroneusMainRows[0][0][1].valueAction_(0.8);
+            if((~erroneusGet.value(\amp, 0) - (-12).dbamp).abs > 0.002, {
+                Error("Fader must map position to dB-scaled gain").throw;
+            });
+            ~erroneusMainRows[0][0][1].valueAction_(0);
+            if(~erroneusGet.value(\amp, 0) != 0, { Error("Fader bottom must mute").throw; });
+            ~erroneusMainRows[0][0][1].valueAction_(1);
+            if(~erroneusGet.value(\amp, 0) != 1, { Error("Fader top must reach unity").throw; });
+            if(~erroneusMainGrainSyncMenus[0].items.size != 6, {
+                Error("Expected free plus five grain sync choices").throw;
+            });
             ~erroneusPublishMeter.value(0, [(-12).dbamp, (-24).dbamp]);
             ~erroneusPublishMeter.value(4, [(-6).dbamp, (-3).dbamp]);
             // Qt 3.13 LevelIndicator's value getter is a dummy value.
@@ -84,11 +53,8 @@ if(~erroneusOpenGUI.isNil, {
             if((~erroneusMainMeters[0][\readouts].collect(_.string)) != ["L -12", "R -24"], {
                 Error("Stereo track meters must show distinct dBFS values").throw;
             });
-            if((~erroneusMainMeters[4][\readouts].collect(_.string)) != ["L -6", "R -3"] or: {
-                (~erroneusGuiMeters[1][\readouts].collect(_.string)) != ["L -6", "R -3"]
-            }, { Error("Both panels must display master levels").throw; });
-            if(~erroneusGuiMeters[0][\readouts][0].string != "L -12", {
-                Error("Selected-track meter must receive track data").throw;
+            if((~erroneusMainMeters[4][\readouts].collect(_.string)) != ["L -6", "R -3"], {
+                Error("Main panel must display master levels").throw;
             });
             if((~erroneusLevelPosition.value((-24).dbamp) - 0.6).abs > 0.001, {
                 Error("Meter bars must use dBFS scaling").throw;
@@ -104,24 +70,58 @@ if(~erroneusOpenGUI.isNil, {
             });
             ~erroneusMainMuteButtons[0].valueAction_(1);
             0.05.wait;
-            if(~erroneusTrackMutes != [1, 0, 0, 0] or: {
-                ~erroneusGuiMuteButton.value != 1
-            }, { Error("Track mute must be independent and synchronized across panels").throw; });
-            if(~erroneusMainValues[0][\amp] != 0.25 or: { ~erroneusGuiValues[0][\amp] != 1 }, {
-                Error("Mute must preserve fader levels").throw;
-            });
-            ~erroneusGuiMuteButton.valueAction_(0);
+            if(~erroneusTrackMutes != [1, 0, 0, 0], { Error("Track mute must be independent per track").throw; });
+            if(~erroneusGet.value(\amp, 0) != 1, { Error("Mute must preserve fader levels").throw; });
+            // Changes made elsewhere (a controller, the API) reach the panel.
+            ~erroneusSetTrackMute.value(0, 0);
+            ~erroneusDispatch.value(\set, [3, \grainMix, 0.3], \test);
             0.05.wait;
-            if(~erroneusTrackMutes[0] != 0 or: { ~erroneusMainMuteButtons[0].value != 0 }, {
-                Error("Unmute from the track panel must update main").throw;
+            if(~erroneusMainMuteButtons[0].value != 0, { Error("Unmute from elsewhere must update the panel").throw; });
+            if((~erroneusMainRows[3][1][1].value - 0.3).abs > 0.001 or: { ~erroneusMainRows[3][1][2].string != "0.3" }, {
+                Error("A value set elsewhere must move the panel's slider").throw;
             });
+            // From outside the GUI thread (as MIDI input arrives), a burst
+            // of changes reaches the panel on the next AppClock tick.
+            SystemClock.sched(0, {
+                [0.1, 0.2, 0.6].do({ |v| ~erroneusDispatch.value(\set, [1, \drive, v], \test) });
+                ~erroneusDispatch.value(\set, [1, \mute, 1], \test);
+                nil
+            });
+            0.1.wait;
+            if((~erroneusMainRows[1][11][1].value - 0.6).abs > 0.001 or: { ~erroneusMainMuteButtons[1].value != 1 }, {
+                Error("Changes from another thread must reach the panel").throw;
+            });
+            ~erroneusSetTrackMute.value(1, 0);
             ~erroneusMainRows[2][5][1].valueAction_(0.5);
-            if((~erroneusMainValues[2][\position] - 0.5).abs > 0.001, {
+            if((~erroneusGet.value(\position, 2) - 0.5).abs > 0.001, {
                 Error("Main GUI slider did not update its own track").throw;
             });
-            if((~erroneusMainValues[0][\position] - 0.35).abs > 0.001, {
+            if((~erroneusGet.value(\position, 0) - 0.35).abs > 0.001, {
                 Error("Main GUI slider leaked into another track").throw;
             });
+            // Performance keys: select, mute selected, pause/resume, panic.
+            ~erroneusMainWindow.view.keyDown($3, 0, 51, 0, 51);
+            if(~erroneusSelectedTrack != 2, { Error("Key 3 must select track 3").throw; });
+            ~erroneusMainWindow.view.keyDown($1, QKeyModifiers.control, 49, 0, 49);
+            if(~erroneusSelectedTrack != 2, { Error("Ctrl+1 is not a performance key").throw; });
+            ~erroneusMainWindow.view.keyDown($m, 0, 109, 0, 77);
+            if(~erroneusTrackMutes != [0, 0, 1, 0], { Error("M must mute the selected track").throw; });
+            ~erroneusMainWindow.view.keyDown($m, 0, 109, 0, 77);
+            ~erroneusMainWindow.view.keyDown($p, 0, 112, 0, 80);
+            if(~erroneusClockRunning != 0, { Error("P must pause the clock").throw; });
+            ~erroneusMainWindow.view.keyDown($p, 0, 112, 0, 80);
+            if(~erroneusClockRunning != 1, { Error("P must resume the clock").throw; });
+            ~erroneusMainWindow.view.keyDown(27.asAscii, 0, 27, 0, 16777216);
+            0.05.wait;
+            if(~erroneusTrackMutes != [1, 1, 1, 1] or: { ~erroneusClockRunning != 0 } or: { ~erroneusGet.value(\amp, 0) != 1 }, {
+                Error("Esc must panic: every track muted, levels kept, clock paused").throw;
+            });
+            if(~erroneusMainMuteButtons.any({ |b| b.value != 1 }) or: { ~erroneusMainTransportButton.value != 1 }, {
+                Error("The panel must show the panic").throw;
+            });
+            4.do({ |t| ~erroneusSetTrackMute.value(t, 0) });
+            ~erroneusSetClockRunning.value(1);
+            ~erroneusDispatch.value(\selectTrack, [0], \test);
             // EQ box: built from the module metadata, writes the engine store,
             // rebuilds when the module changes, and is reset by Reset track.
             if(~erroneusMainInsertBoxes[\eq].size != 4 or: { ~erroneusMainInsertBuiltFor[\eq][1] != \eq550 }, {
@@ -189,19 +189,20 @@ if(~erroneusOpenGUI.isNil, {
             ~erroneusMainTempoSlider.valueAction_(0.5);
             if((~erroneusBPM - 165).abs > 0.2, { Error("Tempo slider did not set BPM").throw; });
             ~erroneusSetTempo.value(80);
+            0.05.wait;
             if((~erroneusMainTempoSlider.value - ~erroneusMainTempoSpec.unmap(80)).abs > 0.001, {
                 Error("Tempo slider did not follow engine BPM").throw;
             });
-            ~erroneusMainValues[0][\grainMix] = 0.05;
+            // A new engine session resets the store without notifications;
+            // the panel redraws from it.
+            ~erroneusTrackParams = Array.fill(4, { |i| ~erroneusDefaultParams.value(i) });
             ~erroneusResetPanelState.value;
-            if(~erroneusMainValues[0][\grainMix] != 0.8, {
-                Error("Main GUI retained stale state on new session").throw;
+            0.05.wait;
+            if((~erroneusMainRows[3][1][1].value - 0.8).abs > 0.001, {
+                Error("Main GUI kept stale values on a new session").throw;
             });
             if(~erroneusSaveProject.isNil or: { ~erroneusLoadProject.isNil }, {
                 Error("Main GUI must load project save/load").throw;
-            });
-            if((~erroneusTrackParams[2][\position] - 0.5).abs > 0.001, {
-                Error("Main GUI slider must record its value for project saves").throw;
             });
             ~erroneusProjectPath = "/tmp/My song.erroneus";
             ~erroneusMainRefreshTitle.value;
@@ -214,9 +215,10 @@ if(~erroneusOpenGUI.isNil, {
             ~erroneusMainWindow.close;
             // Allow the Qt close event to run the subscription cleanup.
             0.05.wait;
-            if(~erroneusMeterClients.size != 1 or: { ~erroneusMeterReply.isNil }, {
-                Error("Closing main panel must retain the track panel subscription").throw;
+            if(~erroneusMeterClients.size != 0 or: { ~erroneusMeterReply.notNil }, {
+                Error("Meters must unsubscribe when the main panel closes").throw;
             });
+            if(~erroneusStateClients[\mainPanel].notNil, { Error("Main panel must unsubscribe from changes").throw; });
             ~erroneusOpenModGUI.value;
             if(~erroneusModWindow.isNil, {
                 Error("Modulation GUI did not create a window").throw;
@@ -227,6 +229,20 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusModRows[0][1].items.size != 15, {
                 Error("Expected Off and fourteen modulation destinations").throw;
             });
+            // The window follows the shared selected track, and its menu sets it.
+            ~erroneusDispatch.value(\selectTrack, [2], \test);
+            ~erroneusDispatch.value(\set, [2, \mod3Rate, 15], \test);
+            0.05.wait;
+            if(~erroneusModTrackMenu.value != 2 or: { ~erroneusModRows[2][4].string != "15.0 Hz" }, {
+                Error("Modulation window must follow the selected track: " ++ ~erroneusModRows[2][4].string).throw;
+            });
+            ~erroneusModRows[0][0].valueAction_(1);
+            if(~erroneusGet.value(\mod1Wave, 2) != 1 or: { ~erroneusGet.value(\mod1Wave, 0) != 0 }, {
+                Error("Modulation controls must act on the selected track only").throw;
+            });
+            ~erroneusModTrackMenu.valueAction_(0);
+            if(~erroneusSelectedTrack != 0, { Error("The track menu must select the shared track").throw; });
+            0.05.wait;
             // The paused note follows the transport.
             ~erroneusSetClockRunning.value(0);
             0.05.wait;
@@ -265,21 +281,6 @@ if(~erroneusOpenGUI.isNil, {
             ~erroneusResetModRanges.value(0);
             0.05.wait;
             if(~erroneusModRangeBoxes[~erroneusModTargetFilterCutoff - 1].value != 10, { Error("Range boxes must follow the store").throw; });
-            // A new engine session must discard stale values without sending
-            // old panel settings to the newly created Synths.
-            ~erroneusGuiValues[0][\grainMix] = 0.05;
-            ~erroneusGuiValues[1][\pitch] = -3;
-            ~erroneusModStates[0][0][\depth] = 0.9;
-            ~erroneusModStates[0][0][\target] = 1;
-            ~erroneusResetPanelState.value;
-            if(~erroneusGuiValues[0][\grainMix] != 0.8 or: {
-                ~erroneusGuiValues[1][\pitch] != 0.5
-            }, { Error("New session retained stale sound controls").throw; });
-            if(~erroneusModStates[0][0][\depth] != 0 or: {
-                ~erroneusModStates[0][0][\target] != 0
-            }, { Error("New session retained stale modulation controls").throw; });
-            ~erroneusGuiRefresh.value;
-            ~erroneusModRefresh.value;
             // Sequencer window: build a sequence from injected regions and drive it.
             ~erroneusWaveforms = Array.fill(4, { nil });
             ~erroneusWaveforms[0] = (status: \ready, frames: 40000, onsets: [10000, 20000, 30000], selected: [0, 1, 3]);
@@ -287,6 +288,14 @@ if(~erroneusOpenGUI.isNil, {
             ~erroneusSeqSyncTrack.value(0);
             ~erroneusOpenSeqGUI.value;
             if(~erroneusSeqGuiWindow.isNil, { Error("Sequencer GUI did not open").throw; });
+            ~erroneusDispatch.value(\selectTrack, [3], \test);
+            0.05.wait;
+            if(~erroneusSeqGuiTrackMenu.value != 3, { Error("Sequencer window must follow the selected track").throw; });
+            ~erroneusSeqGuiTrackMenu.valueAction_(0);
+            0.05.wait;
+            if(~erroneusSelectedTrack != 0 or: { ~erroneusModTrackMenu.value != 0 }, {
+                Error("The sequencer's track menu must select the shared track").throw;
+            });
             if(~erroneusSeqFor.value(0)[\steps].size != 3, { Error("Selected regions did not become steps").throw; });
             ~erroneusSeqGuiSelected = ~erroneusSeqFor.value(0)[\steps][1][\id];
             ~erroneusSeqGuiRefresh.value;
@@ -302,13 +311,13 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusSeqFor.value(0)[\steps].size != 3, { Error("Undo button did not restore the step").throw; });
             ~erroneusSeqGuiStrip.refresh;
             if(~erroneusPlayheadClients[\sequencerStrip].isNil, { Error("Sequencer window must subscribe to playheads").throw; });
-            ~erroneusPlayheadValues[~erroneusSeqGuiTrack] = [0, 0, 0, 0, 1, 0.5, 1, SystemClock.seconds];
+            ~erroneusPlayheadValues[~erroneusSelectedTrack] = [0, 0, 0, 0, 1, 0.5, 1, SystemClock.seconds];
             if(~erroneusSeqGuiPlayingSlot.value != 2, { Error("Playing step must follow the sequencer position").throw; });
-            ~erroneusPlayheadValues[~erroneusSeqGuiTrack] = [0, 0, 0, 0, 1, 0.5, 0, SystemClock.seconds];
+            ~erroneusPlayheadValues[~erroneusSelectedTrack] = [0, 0, 0, 0, 1, 0.5, 0, SystemClock.seconds];
             if(~erroneusSeqGuiPlayingSlot.value.notNil, { Error("No step is playing while the sequencer is off").throw; });
-            ~erroneusPlayheadValues[~erroneusSeqGuiTrack] = [0, 0, 0, 0, 1, 0.5, 1, SystemClock.seconds - 1];
+            ~erroneusPlayheadValues[~erroneusSelectedTrack] = [0, 0, 0, 0, 1, 0.5, 1, SystemClock.seconds - 1];
             if(~erroneusSeqGuiPlayingSlot.value.notNil, { Error("Stale reports must not show a playing step").throw; });
-            ~erroneusPlayheadValues[~erroneusSeqGuiTrack] = [0, 0, 0, 0, 1, 0.5, 1, SystemClock.seconds];
+            ~erroneusPlayheadValues[~erroneusSelectedTrack] = [0, 0, 0, 0, 1, 0.5, 1, SystemClock.seconds];
             ~erroneusSeqGuiStrip.refresh;
             "ERRONEUS_SEQ_GUI_SMOKE_OK".postln;
             ~erroneusSeqGuiWindow.close;
@@ -355,6 +364,9 @@ if(~erroneusOpenGUI.isNil, {
             ~erroneusSampleRateSliders[0].valueAction_(~erroneusRateSpec.unmap(1));
             if(~erroneusDirectRates[0] != 1, { Error("Rate slider should return to 1").throw; });
             if(~erroneusEdgeFades[0] != [2, 0], { Error("Fade sliders must set fade in and out separately, got " ++ ~erroneusEdgeFades[0]).throw; });
+            ~erroneusSampleSnapButtons[1].valueAction_(1);
+            if(~erroneusSnapOnsets[1].not or: { ~erroneusGet.value(\snap, 1) != 1 }, { Error("Snap button must turn on onset snap").throw; });
+            ~erroneusSampleSnapButtons[1].valueAction_(0);
             // Waveform view: inject a ready analysis (file analysis has its own
             // test) and drive the real mouse handler.
             ~erroneusWaveforms = Array.fill(4, { nil });
@@ -444,12 +456,11 @@ if(~erroneusOpenGUI.isNil, {
             });
             "ERRONEUS_MOD_GUI_SMOKE_OK".postln;
             ~erroneusModWindow.close;
-            "ERRONEUS_GUI_SMOKE_OK".postln;
-            ~erroneusGuiWindow.close;
             0.05.wait;
-            if(~erroneusMeterClients.size != 0 or: { ~erroneusMeterReply.notNil }, {
-                Error("Meters must unsubscribe when the final panel closes").throw;
+            if(~erroneusStateClients.size != 0, {
+                Error("Closed windows must unsubscribe from changes: " ++ ~erroneusStateClients.keys).throw;
             });
+            "ERRONEUS_GUI_SMOKE_OK".postln;
         }, { |error|
             error.reportError;
             "ERRONEUS_GUI_SMOKE_FAILED".postln;

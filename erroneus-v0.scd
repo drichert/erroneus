@@ -73,7 +73,6 @@
     var v = ~erroneusModRangeNormalize.value(target, value);
     if(v.notNil and: { track.isInteger and: { track >= 0 and: { track < 4 } } }, {
         ~erroneusSetParam.value(track, ~erroneusModRangeName.value(target), v);
-        if(~erroneusModRefresh.notNil and: { ~erroneusModWindow.notNil }, { { ~erroneusModRefresh.value }.defer });
     }, { ("Choose track 0-3, destination 1-" ++ ~erroneusModTargetMax ++ " and a number").warn; });
 };
 // All destination ranges of a track back to their defaults.
@@ -83,25 +82,12 @@
 ~erroneusBPM = ~erroneusBPM ? 120;
 ~erroneusClockRunning = ~erroneusClockRunning ? 1;
 
-~erroneusNotifyTransport = {
-    if(~erroneusGuiRefreshTransport.notNil, {
-        { ~erroneusGuiRefreshTransport.value; }.defer;
-    });
-    if(~erroneusMainRefreshTransport.notNil, {
-        { ~erroneusMainRefreshTransport.value; }.defer;
-    });
-    if(~erroneusModRefreshTransport.notNil, {
-        { ~erroneusModRefreshTransport.value; }.defer;
-    });
-};
-
 ~erroneusSetTempo = { |bpm|
     if(bpm.isNumber and: { (bpm >= 30) and: { bpm <= 300 } }, {
         ~erroneusBPM = bpm;
         if(~erroneusClock.notNil, { ~erroneusClock.set(\bpm, bpm); });
         if(~erroneusTracks.notNil, { ~erroneusTracks.do({ |t| t.set(\bpm, bpm); }); });
         ~erroneusNotifyChange.value(\bpm, nil, bpm);
-        ~erroneusNotifyTransport.value;
     }, {
         "Erroneus BPM must be between 30 and 300.".warn;
     });
@@ -114,7 +100,6 @@
             ~erroneusClock.set(\running, running);
         });
         ~erroneusNotifyChange.value(\running, nil, running);
-        ~erroneusNotifyTransport.value;
     }, {
         "Clock running must be 0 (pause) or 1 (resume).".warn;
     });
@@ -149,29 +134,19 @@
             ~erroneusTracks[track].set(\clockDivision, division);
             ~erroneusTrackDivisions[track] = division;
             ~erroneusNotifyChange.value(\grainDivision, track, division);
-            if(~erroneusGuiRefreshGrainSync.notNil, {
-                { ~erroneusGuiRefreshGrainSync.value; }.defer;
-            });
-            if(~erroneusMainRefreshGrainSync.notNil, {
-                { ~erroneusMainRefreshGrainSync.value; }.defer;
-            });
         }, {
             "Choose a running track 0-3 and clock division 0, 1, 2, 4, 8, or 16.".warn;
         }
     );
 };
 
-// Track mute is independent of fader level and shared by both control panels.
+// Track mute is independent of fader level.
 ~erroneusTrackMutes = Array.fill(4, 0);
 ~erroneusSetTrackMute = { |track, muted|
     if(~erroneusSampleValidTrack.value(track) and: { [0, 1].includes(muted) }, {
         ~erroneusTrackMutes[track] = muted;
         ~erroneusTrackOuts !? { |a| a[track].set(\mute, muted) };
         ~erroneusNotifyChange.value(\mute, track, muted);
-        {
-            if(~erroneusMainRefreshMute.notNil, { ~erroneusMainRefreshMute.value; });
-            if(~erroneusGuiRefreshMute.notNil, { ~erroneusGuiRefreshMute.value; });
-        }.defer;
     }, { "Choose a running track 0-3 and mute state 0 or 1.".warn; });
 };
 
@@ -276,9 +251,6 @@
 ~erroneusEnvValidTrack = { |track, env|
     track.isInteger and: { track >= 0 and: { track < 4 } } and: { env.isInteger and: { env >= 0 and: { env < 4 } } }
 };
-~erroneusNotifyEnvs = {
-    if(~erroneusModRefresh.notNil and: { ~erroneusModWindow.notNil }, { { ~erroneusModRefresh.value }.defer });
-};
 // Set one envelope field. Times are read in the envelope's current unit.
 ~erroneusSetEnvParam = { |track, env, field, value|
     var normalized;
@@ -290,7 +262,6 @@
         }, {
             if(normalized.notNil, {
                 ~erroneusSetParam.value(track, ~erroneusEnvParamName.value(env, field), normalized);
-                ~erroneusNotifyEnvs.value;
             }, { ("Envelope " ++ field ++ " needs a number").warn; });
         });
     }, { ("Choose track 0-3, envelope 0-3 and one of " ++ ~erroneusEnvParamFields).warn; });
@@ -311,7 +282,6 @@
                 ~erroneusSetParam.value(track, name, ~erroneusEnvNormalize.value(field, time, sync));
             });
             ~erroneusSetParam.value(track, ~erroneusEnvParamName.value(env, \sync), sync);
-            ~erroneusNotifyEnvs.value;
         });
     }, { "Choose track 0-3, envelope 0-3 and sync 0 (seconds) or 1 (beats).".warn; });
 };
@@ -324,7 +294,6 @@
             var name = ~erroneusEnvParamName.value(env, field);
             ~erroneusSetParam.value(track, name, defaults[name]);
         });
-        ~erroneusNotifyEnvs.value;
     });
 };
 
@@ -341,9 +310,66 @@
 ~erroneusParamNode = { |track, key|
     if(key == \amp, { ~erroneusTrackOuts !? { |a| a[track] } }, { ~erroneusTracks !? { |a| a[track] } })
 };
+// Position is stored raw; the synth gets it snapped to an onset when the
+// track's onset snap is on (~erroneusApplySnap).
 ~erroneusSetParam = { |track, key, value|
-    ~erroneusParamNode.value(track, key).set(key, value);
-    ~erroneusRecordParam.value(track, key, value);
+    if(key == \position, {
+        ~erroneusRecordParam.value(track, key, value);
+        ~erroneusApplySnap.value(track);
+    }, {
+        ~erroneusParamNode.value(track, key).set(key, value);
+        ~erroneusRecordParam.value(track, key, value);
+    });
+};
+
+// ---- Onset snap ----
+// With ~erroneusSnapOnsets[t] on and a ready waveform, Position (grains) and
+// startOffset (stem/retrigger playback start) land on the nearest onset, and
+// Position drift jumps between onsets instead of sliding.
+~erroneusSnapOnsets = ~erroneusSnapOnsets ? Array.fill(4, false);
+~erroneusSnapReady = { |track|
+    var entry = if(~erroneusWaveforms.notNil, { ~erroneusWaveforms[track] });
+    if(~erroneusSnapOnsets[track] and: { entry.notNil and: { entry[\status] == \ready } }, entry)
+};
+~erroneusSnappedFraction = { |track, fraction|
+    var entry = ~erroneusSnapReady.value(track), onsets;
+    if(entry.notNil, {
+        onsets = [0] ++ entry[\onsets];
+        (onsets.minItem({ |f| (f - (fraction * entry[\frames])).abs }) / entry[\frames])
+    }, { fraction })
+};
+// Position drift snaps on the server: the track gets the onset table and
+// driftSnap while snap is on and the waveform is ready.
+~erroneusPushDriftSnap = { |track|
+    var entry = ~erroneusSnapReady.value(track), table;
+    if(entry.notNil and: { ~erroneusOnsetBuffers.notNil } and: { ~erroneusOnsetTable.notNil }, {
+        table = ~erroneusOnsetTable.value(entry[\onsets], entry[\frames]);
+        Server.default.makeBundle(nil, {
+            ~erroneusOnsetBuffers[track].setn(0, table[1]);
+            ~erroneusTracks[track].set(\onsetCount, table[0].size, \driftSnap, 1);
+        });
+    }, {
+        ~erroneusTracks !? { |a| a[track].set(\driftSnap, 0) };
+    });
+};
+// Send the track's stored position, snapped or not, and the drift snap state.
+~erroneusApplySnap = { |track|
+    var snapped;
+    if(~erroneusTracks.notNil and: { ~erroneusTracks.size > track }, {
+        snapped = ~erroneusSnappedFraction.value(track, ~erroneusTrackParams[track][\position]);
+        ~erroneusTracks[track].set(\position, snapped,
+            \startOffset, if(~erroneusSnapOnsets[track], snapped, 0));
+        ~erroneusPushDriftSnap.value(track);
+    });
+};
+~erroneusSetSnapOnsets = { |track, on|
+    on = (on == true) or: { on == 1 };
+    if(track.isInteger and: { track >= 0 and: { track < 4 } }, {
+        ~erroneusSnapOnsets[track] = on;
+        ~erroneusApplySnap.value(track);
+        ~erroneusNotifyChange.value(\snap, track, on.binaryValue);
+        ~erroneusSampleNotify.value;
+    }, { "Choose track 0-3 for onset snap.".warn; });
 };
 
 // ---- Insert slots (filter, EQ) ----
@@ -438,10 +464,6 @@
     };
 };
 
-~erroneusInsertNotify = {
-    if(~erroneusMainRefreshInserts.notNil, { { ~erroneusMainRefreshInserts.value; }.defer; });
-};
-
 // Replace the track's insert synth with one for the slot's current module.
 // Runs only with a live engine. The synth goes right after the nearest
 // running insert earlier in the chain, or after the track synth, so slots
@@ -486,7 +508,6 @@
             ~erroneusInsertRestart.value(kind, track);
             ~erroneusInsertNotifyAll.value(kind, track);
         });
-        ~erroneusInsertNotify.value;
     }, {
         ("Choose track 0-3 and a " ++ kind ++ " module: " ++ ~erroneusInsertModules.value(kind).collect(_[\id])).warn;
     });
@@ -508,7 +529,6 @@
             ~erroneusInsertSynths[kind][track] !? { |synth| synth.set(key, value) };
             ~erroneusNotifyChange.value(~erroneusInsertAddress.value(kind, key), track, value);
         });
-        ~erroneusInsertNotify.value;
     }, {
         ("Unknown " ++ kind ++ " parameter " ++ key ++ " for module " ++ id ++ " on track " ++ track).warn;
     });
@@ -520,7 +540,6 @@
         ~erroneusInsertStates[kind][track] = ~erroneusInsertDefaultState.value(kind);
         ~erroneusInsertRestart.value(kind, track);
         ~erroneusInsertNotifyAll.value(kind, track);
-        ~erroneusInsertNotify.value;
     });
 };
 
@@ -1525,32 +1544,20 @@
     });
 };
 
-// GUI caches describe the current Synth session, not the previous one.
-// Called only after the new tracks and their control state are initialized.
+// A new engine session starts from defaults without announcing each value,
+// so open windows redraw from the store once the new tracks exist.
 ~erroneusResetPanelState = {
     if(~erroneusSeqResetSession.notNil, { ~erroneusSeqResetSession.value; });
-    ~erroneusMainValues = if(~erroneusMainMakeDefaults.notNil, {
-        Array.fill(4, { |i| ~erroneusMainMakeDefaults.value(i) })
-    }, { nil });
-    ~erroneusGuiValues = if(~erroneusGuiMakeDefaults.notNil, {
-        Array.fill(4, { |i| ~erroneusGuiMakeDefaults.value(i) })
-    }, { nil });
-    ~erroneusModStates = if(~erroneusModDefaultStates.notNil, {
-        ~erroneusModDefaultStates.value
-    }, { nil });
     {
-        if(~erroneusGuiWindow.notNil and: { ~erroneusGuiValues.notNil }, {
-            ~erroneusGuiRefresh.value;
-            ~erroneusGuiRefreshTransport.value;
-        });
-        if(~erroneusMainWindow.notNil and: { ~erroneusMainValues.notNil }, {
+        if(~erroneusMainWindow.notNil, {
             ~erroneusMainRefresh.value;
             ~erroneusMainRefreshTransport.value;
         });
-        if(~erroneusModWindow.notNil and: { ~erroneusModStates.notNil }, {
+        if(~erroneusModWindow.notNil, {
             ~erroneusModRefresh.value;
             ~erroneusModRefreshTransport.value;
         });
+        if(~erroneusSeqGuiWindow.notNil and: { ~erroneusSeqGuiRefresh.notNil }, { ~erroneusSeqGuiRefresh.value; });
     }.defer;
 };
 

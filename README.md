@@ -18,7 +18,7 @@ The instrument favors unexpected results that can be discovered, captured, and d
 2. Open `erroneus-v0.scd` in SuperCollider IDE and evaluate the main parenthesized block.
 3. Wait for `Erroneus v0.6 running` in the post window.
 4. Evaluate any of the control examples at the end of the file.
-5. For live slider testing, open `erroneus-gui.scd` in the SuperCollider IDE and evaluate the parenthesized block after the four tracks are running. The GUI opens automatically.
+5. For live control, open `erroneus-main-gui.scd` in the SuperCollider IDE and evaluate the parenthesized block after the four tracks are running. The panel opens automatically.
 6. For audio files, evaluate `erroneus-sample-gui.scd` (it loads `erroneus-waveform.scd` itself) to open the four-track sample manager with waveform displays.
 7. Stop using `~erroneusStop.value;`.
 
@@ -56,7 +56,15 @@ Each track needs a loaded audio file to make sound; an unloaded track is silent.
 
 ## Main panel (all four tracks)
 
-`erroneus-main-gui.scd` opens a consolidated panel: one column per track (grain sync, reset, mute, a vertical level fader with stereo meters, 14 sound-shaping sliders, a filter box and an EQ box), plus master stereo meters, with master BPM/transport and SILENCE ALL on top. The **Samples...** and **Modulation...** buttons open the existing sample and modulation dialogs. It keeps its own state, so it can run alongside or instead of `erroneus-gui.scd`.
+`erroneus-main-gui.scd` opens a consolidated panel: one column per track (grain sync, reset, mute, a vertical level fader with stereo meters, 14 sound-shaping sliders, a filter box and an EQ box), plus master stereo meters, with master BPM/transport, PANIC and SILENCE ALL on top. The **Samples...**, **Modulation...** and **Sequencer...** buttons open the other windows. It loads `erroneus-meter-gui.scd` from the same folder (evaluate that file first if the IDE cannot resolve the panel's path).
+
+Every window shows the engine's current values and follows changes made anywhere else (another window, a project load, code, eventually MIDI). PANIC mutes every track (levels kept), stops the sequencers and pauses the clock; SILENCE ALL sets every level to zero. Reset track restores the track's 14 parameters, free grain sync and its default filter and EQ.
+
+Track meters display measured post-fader, pre-mute stereo sample peaks, including while muted, and the master meters display peaks after the master limiter, on a -60 to 0 dBFS scale with numeric left/right peak readings. The fader uses a dB scale with silence at the bottom and unity at the top. Mute silences a track without changing its fader or interrupting its playback and processing; unmute restores its previous level. Mute survives Reset track.
+
+**Selected track and keys.** One track is selected at a time; the Modulation and Sequencer windows show it, and their track menus change it for every window. In any Erroneus window: **Esc** panic, **1–4** select a track, **M** mute or unmute the selected track, **P** pause or resume the clock. Keys typed into a focused number or text box go to that box.
+
+**Recommended listening sequence:** isolate grains with `ringMix = 0`, `drive = 0`, `space = 0`, then sweep grain length, pitch, scan, and density. Add resonance and drive back one at a time. Start at low monitoring volume.
 
 ### Filter
 
@@ -98,25 +106,15 @@ The EQ sits after the filter and before the Level fader, so the track meters sho
 
 New filter models are added in `erroneus-filter.scd` and new EQ modules in `erroneus-eq.scd` (see *Insert slots* in ARCHITECTURE.md).
 
-## Slider testing panel
-
-The optional `erroneus-gui.scd` opens a simple track-selectable control panel, no extra dependencies. It contains the selected track’s vertical level fader and stereo meters, master stereo meters, 14 sound-shaping sliders with current numeric values, plus mute, reset track and SILENCE ALL buttons. Both panels load `erroneus-meter-gui.scd` from the same folder (evaluate that file first if the IDE cannot resolve the panel’s path).
-
-Track meters display measured post-fader, pre-mute stereo sample peaks, including while muted, and the master meters display peaks after the master limiter, on a -60 to 0 dBFS scale with numeric left/right peak readings. The fader uses a dB scale with silence at the bottom and unity at the top. Mute silences a track without changing its fader or interrupting its playback and processing. Unmute restores its previous level. Mute state is shared between both panels and survives Reset track.
-
-Choose a track with the top-left menu. Drag sliders and listen to whether changes feel smooth, stepped, or abrupt. The panel keeps separate parameter values for each track when you switch, but it **does not poll the server** for commands changed elsewhere, so it should be the sole control surface during a fluidity test.
-
-**Recommended listening sequence:** isolate grains with `ringMix = 0`, `drive = 0`, `space = 0`, then sweep grain length, pitch, scan, and density. Add resonance and drive back one at a time. The SILENCE ALL button sets all track levels to zero; Reset track restores initial levels and parameters for the selected track. Start at low monitoring volume.
-
 ## Four-modulator system (v0.2 experiment)
 
 Each track has **four independent, server-side control-rate modulators**. Every slot has its own waveform, destination, speed, and depth. The modulation GUI is a second panel, so you can keep the original base-parameter sliders visible.
 
-With the audio engine running, open `erroneus-mod-gui.scd` in SuperCollider IDE and evaluate its parenthesized block (the same procedure as `erroneus-gui.scd`). Use the track menu to select an independent set of four slots.
+With the audio engine running, open it with the main panel's **Modulation...** button, or evaluate `erroneus-mod-gui.scd` in the SuperCollider IDE. It shows the selected track; its track menu (or keys 1–4) selects another.
 
 - **Sources:** sine LFO, triangle LFO, stepped random, smoothly interpolated random, and periodically triggered positive decay envelope.
 - **Destinations:** Off, position, density, grain length/pitch, scan speed, position drift, grain mix, resonance mix, resonator pitch/decay, drive, reverb, grain sync (steps a synced grain grid between 1 and 16 grains per beat; no effect while grain sync is Free), and filter cutoff (±10 octaves by default, so full depth sweeps the whole range; the comb model's frequency; no effect with the filter slot Off).
-- **Range:** speed 0.03–12 Hz in the GUI (20 Hz max in the engine), depth 0–1. For the envelope, speed is the repeat-trigger rate. Stepped random is intentionally discontinuous.
+- **Range:** speed 0.03–20 Hz, depth 0–1. For the envelope, speed is the repeat-trigger rate. Stepped random is intentionally discontinuous.
 - **Modulation range:** the grid under the envelopes sets, per track, how far depth 1 moves each destination (for example Position 0.30 of the file, Grain pitch 1 octave, Filter cutoff 10 octaves, Grain sync 4 steps). Modulators and envelopes on that destination share it; 0 turns the destination's modulation off. From code: `~erroneusSetModRange.value(track, destination, value)` with destination IDs 1–14 in menu order. Ranges are saved in projects and **Reset track modulation** restores them.
 - **Safety:** all slots start Off, depth 0. Matching destinations sum and clip to +/-1. Final destinations enforce safe ranges.
 - **Architecture:** LFO generation and routing run in scsynth; moving GUI widgets sends parameter updates but no high-rate modulation events.

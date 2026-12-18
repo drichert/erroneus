@@ -135,12 +135,6 @@ try({
     });
     ~erroneusSetClockRunning.value(1);
     "ERRONEUS_CLOCK_COMPILE_OK".postln;
-    ~erroneusGuiCompileOnly = true;
-    thisProcess.interpreter.executeFile("erroneus-gui.scd");
-    if(~erroneusOpenGUI.isNil, {
-        Error("Erroneus GUI function was not loaded").throw;
-    });
-    "ERRONEUS_GUI_COMPILE_OK".postln;
     ~erroneusMainGuiCompileOnly = true;
     thisProcess.interpreter.executeFile("erroneus-main-gui.scd");
     if(~erroneusOpenMainGUI.isNil, {
@@ -159,17 +153,15 @@ try({
     if(~erroneusEnvDivisionNames.size != ~erroneusEnvDivisions.size or: { ~erroneusEnvTriggerNames.size != ~erroneusEnvTriggers.size }, {
         Error("Envelope menus must match the engine's divisions and triggers").throw;
     });
-    if(~erroneusModControlName.value(0, \wave) != \mod1Wave, {
+    if(~erroneusModParamName.value(0, \wave) != \mod1Wave or: { ~erroneusModParamName.value(3, \depth) != \mod4Depth }, {
         Error("Modulator control naming mismatch").throw;
     });
-    if(~erroneusModControlName.value(3, \depth) != \mod4Depth, {
-        Error("Fourth modulator control naming mismatch").throw;
-    });
-    if(~erroneusModStates.every({ |tracks|
-        tracks.every({ |slot| (slot[\depth] == 0) and: { slot[\target] == 0 } })
-    }).not, {
+    if(4.collect({ |t| 4.collect({ |slot|
+        [\depth, \target].collect({ |f| ~erroneusDefaultParams.value(t)[~erroneusModParamName.value(slot, f)] })
+    }) }).flatten(2).every(_ == 0).not, {
         Error("Modulators must start disconnected and silent").throw;
     });
+    if(~erroneusModRateSpec.maxval != 20, { Error("Modulator rate slider must reach 20 Hz").throw; });
     "ERRONEUS_MOD_COMPILE_OK".postln;
     // The sample manager lives in erroneus-v0.scd and uses the same
     // idle placeholder buffers for unloaded tracks.

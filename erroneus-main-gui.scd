@@ -1,6 +1,7 @@
 // Erroneus: consolidated main panel. All four tracks side by side, with
 // master clock on top and buttons that open the Samples and Modulation dialogs.
-// Standalone: has its own state (~erroneusMain*), independent of erroneus-gui.scd.
+// Values are read from the engine (~erroneusGet) and changed through the
+// dispatcher (erroneus-control.scd); the panel redraws when any of them change.
 // Start erroneus-v0.scd first. For headless parsing: ~erroneusMainGuiCompileOnly = true.
 
 (
@@ -49,102 +50,26 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
     }, { openFunc.value; });
 };
 
-~erroneusMainSpecs = [
-    // key, label, min, max, warp, initial
-    [\amp,       "Level",        0.0,     1.0, \lin, 0.25],
-    [\grainMix,  "Grain mix",    0.0,     1.0,  \lin, 0.8],
-    [\density,   "Grains / sec", 0.0,    40.0,  \lin, 15.0],
-    [\grainDur,  "Grain length", 0.018,   1.3,  \exp, 0.22],
-    [\pitch,     "Grain pitch", -4.0,     4.0,  \lin, 1.0],
-    [\position,  "Position",     0.0,     1.0,  \lin, 0.35],
-    [\scanHz,    "Scan Hz",     -0.20,    0.20, \lin, 0.0],
-    [\spray,     "Position drift", 0.0,   0.25, \lin, 0.0],
-    [\ringMix,   "Resonance",    0.0,     1.0,  \lin, 0.0],
-    [\root,      "Resonator Hz", 40.0, 1000.0,  \exp, 110.0],
-    [\ringTime,  "Ring decay",   0.02,    0.8,  \exp, 0.15],
-    [\drive,     "Drive",        0.0,     1.0,  \lin, 0.0],
-    [\space,     "Reverb",       0.0,     1.0,  \lin, 0.0],
-    [\evolve,    "Random evolve", 0.0,    1.0,  \lin, 0.0]
-];
-
-~erroneusMainMakeDefaults = { |trackIndex|
-    var values;
-    values = IdentityDictionary.new;
-    ~erroneusMainSpecs.do({ |entry| values[entry[0]] = entry[5] });
-    values[\root] = [55.0, 80.0, 135.0, 220.0][trackIndex];
-    values[\density] = [12.0, 16.0, 10.0, 19.0][trackIndex];
-    values[\pitch] = [1.0, 0.5, 1.5, -0.75][trackIndex];
-    values
-};
-
-// Onset snap: with ~erroneusSnapOnsets[t] on and a ready waveform, Position
-// (grains) and startOffset (stem/retrigger playback start) land on the nearest
-// onset, and Position drift jumps between onsets instead of sliding. The
-// slider keeps the raw value; the synth gets the snapped one.
-~erroneusSnapOnsets = Array.fill(4, false);
-~erroneusSnappedFraction = { |trackIndex, fraction|
-    var entry, onsets;
-    entry = if(~erroneusWaveforms.notNil, { ~erroneusWaveforms[trackIndex] });
-    if(~erroneusSnapOnsets[trackIndex] and: { entry.notNil and: { entry[\status] == \ready } }, {
-        onsets = [0] ++ entry[\onsets];
-        (onsets.minItem({ |f| (f - (fraction * entry[\frames])).abs }) / entry[\frames])
-    }, { fraction })
-};
-// Position drift snaps on the server: the track gets the onset table and
-// driftSnap while snap is on and the waveform is ready.
-~erroneusPushDriftSnap = { |trackIndex|
-    var entry, table;
-    entry = if(~erroneusWaveforms.notNil, { ~erroneusWaveforms[trackIndex] });
-    if(~erroneusSnapOnsets[trackIndex] and: { entry.notNil and: { entry[\status] == \ready } }
-        and: { ~erroneusOnsetBuffers.notNil } and: { ~erroneusOnsetTable.notNil }, {
-        table = ~erroneusOnsetTable.value(entry[\onsets], entry[\frames]);
-        Server.default.makeBundle(nil, {
-            ~erroneusOnsetBuffers[trackIndex].setn(0, table[1]);
-            ~erroneusTracks[trackIndex].set(\onsetCount, table[0].size, \driftSnap, 1);
-        });
-    }, {
-        ~erroneusTracks[trackIndex].set(\driftSnap, 0);
-    });
-};
-~erroneusApplySnap = { |trackIndex|
-    var raw, snapped;
-    if(~erroneusTracks.notNil and: { ~erroneusTracks.size > trackIndex }, {
-        raw = ~erroneusMainValues[trackIndex][\position];
-        snapped = ~erroneusSnappedFraction.value(trackIndex, raw);
-        ~erroneusTracks[trackIndex].set(\position, snapped,
-            \startOffset, if(~erroneusSnapOnsets[trackIndex], snapped, 0));
-        ~erroneusPushDriftSnap.value(trackIndex);
-    });
-};
-
+// Every panel change goes through the dispatcher, tagged as this panel's.
 ~erroneusMainSet = { |trackIndex, key, value|
-    if(~erroneusTracks.notNil and: { ~erroneusTracks.size > trackIndex }, {
-        ~erroneusMainValues[trackIndex][key] = value;
-        if(key == \position, {
-            // The store keeps the raw position; the synth gets the snapped one.
-            ~erroneusRecordParam.value(trackIndex, key, value);
-            ~erroneusApplySnap.value(trackIndex);
-        }, {
-            ~erroneusSetParam.value(trackIndex, key, value);
-        });
-    });
+    ~erroneusDispatch.value(\set, [trackIndex, key, value], \mainPanel);
 };
 
-~erroneusMainTempoSpec = ControlSpec.new(30, 300, \lin, 0.1);
+~erroneusMainTempoSpec = ~erroneusParamControlSpec.value(~erroneusParams[\bpm]).step_(0.1);
 
 ~erroneusMainRefreshTransport = {
     if(~erroneusMainTempoBox.notNil, {
-        ~erroneusMainTempoBox.value_(~erroneusBPM);
-        ~erroneusMainTempoSlider.value_(~erroneusMainTempoSpec.unmap(~erroneusBPM));
-        ~erroneusMainTransportButton.value_(1 - ~erroneusClockRunning);
+        ~erroneusMainTempoBox.value_(~erroneusGet.value(\bpm));
+        ~erroneusMainTempoSlider.value_(~erroneusMainTempoSpec.unmap(~erroneusGet.value(\bpm)));
+        ~erroneusMainTransportButton.value_(1 - ~erroneusGet.value(\running));
     });
 };
 
 ~erroneusMainRefreshGrainSync = {
-    if(~erroneusMainGrainSyncMenus.notNil and: { ~erroneusTrackDivisions.notNil }, {
+    if(~erroneusMainGrainSyncMenus.notNil, {
         4.do({ |t|
             var division, synced;
-            division = ~erroneusTrackDivisions[t];
+            division = ~erroneusGet.value(\grainDivision, t);
             synced = division > 0;
             ~erroneusMainGrainSyncMenus[t].value_(~erroneusClockDivisions.indexOf(division));
             // The density row is disabled; the clock owns grain rate while synced.
@@ -156,7 +81,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
 
 ~erroneusMainRefreshMute = {
     if(~erroneusMainMuteButtons.notNil, {
-        4.do({ |t| ~erroneusMainMuteButtons[t].value_(~erroneusTrackMutes[t]); });
+        4.do({ |t| ~erroneusMainMuteButtons[t].value_(~erroneusGet.value(\mute, t)); });
     });
 };
 
@@ -186,7 +111,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
         view = Button(parent, rect.copy.height_(20))
             .states_(spec[\names].collect({ |n| [n] }))
             .font_(Font.default.copy.size_(10))
-            .action_({ |b| ~erroneusSetInsertParam.value(kind, t, spec[\key], steps[b.value]); });
+            .action_({ |b| ~erroneusMainSet.value(t, ~erroneusInsertAddress.value(kind, spec[\key]), steps[b.value]); });
     }, {
         view = Knob(parent, Rect(rect.left + ((rect.width - 32) / 2), rect.top, 32, 32))
             .action_({ |k|
@@ -194,9 +119,9 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 if(steps.notNil, {
                     i = (k.value * (steps.size - 1)).round.asInteger;
                     k.value_(i / (steps.size - 1));
-                    ~erroneusSetInsertParam.value(kind, t, spec[\key], steps[i]);
+                    ~erroneusMainSet.value(t, ~erroneusInsertAddress.value(kind, spec[\key]), steps[i]);
                 }, {
-                    ~erroneusSetInsertParam.value(kind, t, spec[\key], spec[\spec].map(k.value));
+                    ~erroneusMainSet.value(t, ~erroneusInsertAddress.value(kind, spec[\key]), spec[\spec].map(k.value));
                 });
             });
         readout = StaticText(parent, Rect(rect.left, rect.top + 32, rect.width, 14))
@@ -219,7 +144,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
     PopUpMenu(box, Rect(x, 4, 120, 22))
         .items_(modules.collect(_[\name]))
         .value_(modules.indexOf(module))
-        .action_({ |menu| ~erroneusSetInsertModule.value(kind, t, modules[menu.value][\id]); });
+        .action_({ |menu| ~erroneusMainSet.value(t, kind, modules[menu.value][\id]); });
     x = x + 126;
     module[\switches].do({ |key|
         var w = (box.bounds.width - x - 4).min(70);
@@ -269,28 +194,39 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
     });
 };
 
+// value_ does not trigger slider.action, so a refresh never sends stale
+// values to a Synth.
+~erroneusMainRefreshRow = { |t, row|
+    var value = ~erroneusGet.value(row[0], t);
+    if(row[0] == \amp, {
+        row[1].value_(~erroneusLevelPosition.value(value));
+        row[2].string_(~erroneusLevelLabel.value(value));
+    }, {
+        row[1].value_(row[3].unmap(value).clip(0.0, 1.0));
+        row[2].string_(value.round(0.001).asString);
+    });
+};
+
 ~erroneusMainRefresh = {
     ~erroneusMainRefreshInserts.value;
     if(~erroneusMainRows.notNil, {
-        4.do({ |t|
-            var trackValues;
-            trackValues = ~erroneusMainValues[t];
-            ~erroneusMainRows[t].do({ |row|
-                var value;
-                value = trackValues[row[0]];
-                // value_ does not trigger slider.action, so a refresh never
-                // sends stale values to a Synth.
-                if(row[0] == \amp, {
-                    row[1].value_(~erroneusLevelPosition.value(value));
-                    row[2].string_(~erroneusLevelLabel.value(value));
-                }, {
-                    row[1].value_(row[3].unmap(value).clip(0.0, 1.0));
-                    row[2].string_(value.round(0.001).asString);
-                });
-            });
-        });
+        4.do({ |t| ~erroneusMainRows[t].do({ |row| ~erroneusMainRefreshRow.value(t, row) }) });
         ~erroneusMainRefreshGrainSync.value;
         ~erroneusMainRefreshMute.value;
+    });
+};
+
+// Redraw only what a change affects.
+~erroneusMainOnChange = { |key, track|
+    if(~erroneusMainWindow.notNil, {
+        case
+        { [\bpm, \running].includes(key) } { ~erroneusMainRefreshTransport.value }
+        { key == \mute } { ~erroneusMainRefreshMute.value }
+        { key == \grainDivision } { ~erroneusMainRefreshGrainSync.value }
+        { ~erroneusInsertKinds.includes(key) or: { key.asString.includes($.) } } { ~erroneusMainRefreshInserts.value }
+        { track.notNil and: { ~erroneusParamKeys.includes(key) } } {
+            ~erroneusMainRows[track].do({ |row| if(row[0] == key, { ~erroneusMainRefreshRow.value(track, row) }) });
+        };
     });
 };
 
@@ -306,11 +242,6 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
         if(~erroneusMainWindow.notNil, {
             ~erroneusMainWindow.front;
         }, {
-            if(~erroneusMainValues.isNil, {
-                ~erroneusMainValues = Array.fill(4, { |i|
-                    ~erroneusMainMakeDefaults.value(i)
-                });
-            });
             colW = 272;
             colGap = 8;
             left = 12;
@@ -342,23 +273,15 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             StaticText(window, Rect(left + 330, 14, 80, 24)).string_("Master BPM");
             ~erroneusMainTempoBox = NumberBox(window, Rect(left + 412, 14, 70, 24))
                 .clipLo_(30).clipHi_(300).step_(0.1).decimals_(1)
-                .action_({ |box|
-                    ~erroneusSetTempo.value(box.value);
-                    ~erroneusMainRefreshTransport.value;
-                });
+                .action_({ |box| ~erroneusMainSet.value(nil, \bpm, box.value); });
             ~erroneusMainTempoSlider = Slider(window, Rect(left + 490, 16, 170, 20))
-                .action_({ |widget|
-                    var bpm;
-                    bpm = ~erroneusMainTempoSpec.map(widget.value);
-                    ~erroneusSetTempo.value(bpm);
-                    ~erroneusMainTempoBox.value_(bpm);
-                });
+                .action_({ |widget| ~erroneusMainSet.value(nil, \bpm, ~erroneusMainTempoSpec.map(widget.value)); });
             ~erroneusMainTransportButton = Button(window, Rect(left + 670, 12, 110, 28))
                 .states_([["Pause clock"], ["Resume clock"]])
-                .action_({ |button| ~erroneusSetClockRunning.value(1 - button.value); });
+                .action_({ |button| ~erroneusMainSet.value(nil, \running, 1 - button.value); });
             Button(window, Rect(left + 788, 12, 100, 28))
                 .states_([["Reset clock"]])
-                .action_({ ~erroneusResetClock.value; });
+                .action_({ ~erroneusDispatch.value(\resetClock, [], \mainPanel); });
 
             // Whole-project files (erroneus-project.scd).
             Button(window, Rect(left + 900, 12, 86, 28))
@@ -385,15 +308,14 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                     });
                 });
 
+            Button(window, Rect(window.bounds.width - left - 230, 12, 96, 28))
+                .states_([["PANIC", Color.white, Color.new255(120, 20, 20)]])
+                .toolTip_("Mute every track, stop sequencers and pause the clock (Esc)")
+                .action_({ ~erroneusDispatch.value(\panic, [], \mainPanel); });
             Button(window, Rect(window.bounds.width - left - 130, 12, 130, 28))
                 .states_([["SILENCE ALL", Color.white, Color.new255(170, 40, 40)]])
-                .action_({
-                    4.do({ |i|
-                        ~erroneusMainValues[i][\amp] = 0;
-                        ~erroneusSetParam.value(i, \amp, 0);
-                    });
-                    ~erroneusMainRefresh.value;
-                });
+                .toolTip_("Set every track's level to zero")
+                .action_({ 4.do({ |i| ~erroneusMainSet.value(i, \amp, 0) }); });
 
             ~erroneusMainRows = Array.fill(4, { List.new });
             ~erroneusMainMuteButtons = Array.newClear(4);
@@ -419,10 +341,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
 
                 syncMenu = PopUpMenu(window, Rect(x, topH + 30, 132, 24));
                 syncMenu.items_(["Free (Dust)", "1/4 - quarter", "1/8 - eighth", "1/16 - sixteenth", "1/32", "1/64"]);
-                syncMenu.action_({ |menu|
-                    ~erroneusSetTrackDivision.value(t, ~erroneusClockDivisions[menu.value]);
-                    ~erroneusMainRefreshGrainSync.value;
-                });
+                syncMenu.action_({ |menu| ~erroneusMainSet.value(t, \grainDivision, ~erroneusClockDivisions[menu.value]); });
                 syncStatus = StaticText(window, Rect(x + 138, topH + 30, 134, 24));
                 syncStatus.font_(Font.default.copy.size_(10));
                 ~erroneusMainGrainSyncMenus[t] = syncMenu;
@@ -430,19 +349,11 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
 
                 Button(window, Rect(x, topH + 60, 132, 24))
                     .states_([["Reset track"]])
-                    .action_({
-                        ~erroneusMainValues[t] = ~erroneusMainMakeDefaults.value(t);
-                        ~erroneusMainValues[t].keysValuesDo({ |key, value|
-                            ~erroneusSetParam.value(t, key, value);
-                        });
-                        ~erroneusSetTrackDivision.value(t, 0);
-                        ~erroneusInsertKinds.do({ |kind| ~erroneusResetInsert.value(kind, t); });
-                        ~erroneusMainRefresh.value;
-                    });
+                    .action_({ ~erroneusDispatch.value(\resetTrack, [t], \mainPanel); });
 
                 ~erroneusMainMuteButtons[t] = Button(window, Rect(x + 140, topH + 60, 132, 24))
                     .states_([["Mute"], ["Muted", Color.white, Color.new255(170, 40, 40)]])
-                    .action_({ |button| ~erroneusSetTrackMute.value(t, button.value); });
+                    .action_({ |button| ~erroneusMainSet.value(t, \mute, button.value); });
                 ~erroneusMainRows[t].add(~erroneusLevelFader.value(
                     window, x + 58, meterY, meterHeight,
                     { |amp| ~erroneusMainSet.value(t, \amp, amp); }
@@ -451,13 +362,13 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                     window, x + 132, meterY, meterHeight, "Peak dBFS"
                 );
 
-                ~erroneusMainSpecs.copyRange(1, 13).do({ |entry, index|
+                ~erroneusTrackParamSpecs.drop(1).do({ |entry, index|
                     var key, spec, y, slider, readout;
-                    key = entry[0];
-                    spec = ControlSpec.new(entry[2], entry[3], entry[4]);
+                    key = entry[\key];
+                    spec = ~erroneusParamControlSpec.value(~erroneusParams[key]);
                     y = rowsTop + (index * rowH);
                     StaticText(window, Rect(x, y, 92, 22))
-                        .string_(entry[1])
+                        .string_(entry[\label])
                         .font_(Font.default.copy.size_(11));
                     slider = Slider(window, Rect(x + 94, y + 2, 126, 18));
                     readout = StaticText(window, Rect(x + 224, y, 48, 22));
@@ -512,10 +423,21 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 .string_(
                     "Position = absolute location in the loaded file. "
                     ++ "Scan Hz 0 holds that position.\n"
-                    ++ "SILENCE ALL mutes every track; values here reflect panel changes only."
+                    ++ "PANIC mutes every track, stops sequencers and pauses the clock; SILENCE ALL sets every level to zero.\n"
+                    ++ ~erroneusKeyHelp ++ "."
                 );
 
+            // Follow every change, from this panel or anywhere else: at once
+            // in the GUI thread, otherwise once per AppClock tick per value.
+            ~erroneusSubscribe.value(\mainPanel, { |key, track|
+                var update = { ~erroneusMainOnChange.value(key, track) };
+                if(update.canCallOS, update, { ~erroneusRefreshLater.value([\mainPanel, key, track], update) });
+            });
+            window.view.keyDownAction_({ |view, char, mods, unicode, keycode, key|
+                if(~erroneusPerformanceKey.value(char, mods, unicode, key, \keyboard), { true }, { nil })
+            });
             window.onClose_({
+                ~erroneusUnsubscribe.value(\mainPanel);
                 ~erroneusUnsubscribeMeters.value(\main);
                 ~erroneusMainMeters = nil;
                 ~erroneusMainMuteButtons = nil;

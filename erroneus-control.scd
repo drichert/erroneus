@@ -150,6 +150,9 @@ add.((key: \fadeOutMs, scope: \track, label: "Fade out", unit: "ms", lo: 0, hi: 
     get: { |t| ~erroneusEdgeFades !? { |a| a[t][1] } },
     set: { |t, v| ~erroneusSetEdgeFade.value(t, ~erroneusGet.value(\fadeInMs, t), v) }));
 
+add.((key: \snap, scope: \track, label: "Snap to onsets", kind: \toggle, default: 0,
+    get: { |t| ~erroneusSnapOnsets[t].binaryValue }, set: { |t, v| ~erroneusSetSnapOnsets.value(t, v) }));
+
 // Insert slots: the value is the current module id.
 ~erroneusInsertKinds.do({ |kind|
     add.((key: kind, scope: \track, label: ~erroneusInsertSlot.value(kind)[\label], kind: \choice,
@@ -278,6 +281,18 @@ add.((key: \fadeOutMs, scope: \track, label: "Fade out", unit: "ms", lo: 0, hi: 
     });
 };
 
+// Windows redraw on AppClock once per burst of changes:
+// ~erroneusRefreshLater.value(name, { ... }) schedules the function unless
+// one with the same name (any object compared by value) is already pending,
+// so a stream of controller messages costs one redraw per tick.
+~erroneusRefreshPending = Set.new;
+~erroneusRefreshLater = { |name, func|
+    if(~erroneusRefreshPending.includes(name).not, {
+        ~erroneusRefreshPending.add(name);
+        AppClock.sched(0, { ~erroneusRefreshPending.remove(name); func.value; nil });
+    });
+};
+
 // ---- Commands ----
 // ~erroneusDispatch.value(command, args, source) runs one command and answers
 // true, or false (with a warning) when the command, track or value is not
@@ -352,5 +367,37 @@ add.((key: \fadeOutMs, scope: \track, label: "Fade out", unit: "ms", lo: 0, hi: 
         });
     });
     result
+};
+
+// ---- Performance keys ----
+// The same keys in every Erroneus window, through the dispatcher:
+// Escape panic, 1-4 select a track, M mute or unmute the selected track,
+// P pause or resume the clock. Keys with Ctrl, Alt or Cmd are left alone,
+// and so are keys a focused text or number box takes. Answers true when the
+// key was a performance key.
+~erroneusKeyHelp = "Keys: Esc panic, 1-4 select track, M mute selected, P pause/resume clock";
+// Qt's modifier bits for Ctrl, Alt and Meta (Cmd on macOS is Qt's Control).
+~erroneusCommandModifiers = \QKeyModifiers.asClass !? { |k| k.control | k.alt | k.meta } ? 0;
+~erroneusPerformanceKey = { |char, modifiers, unicode, key, source|
+    var digit;
+    source = source ? \keyboard;
+    modifiers = modifiers ? 0;
+    case
+    { (modifiers & ~erroneusCommandModifiers) != 0 } { false }
+    { unicode == 27 or: { key == 16777216 } } { ~erroneusDispatch.value(\panic, [], source); true }
+    { char.notNil and: { "1234".includes(char) } } {
+        digit = char.digit - 1;
+        ~erroneusDispatch.value(\selectTrack, [digit], source);
+        true
+    }
+    { char.notNil and: { "mM".includes(char) } } {
+        ~erroneusDispatch.value(\set, [\selected, \mute, 1 - ~erroneusGet.value(\mute, \selected)], source);
+        true
+    }
+    { char.notNil and: { "pP".includes(char) } } {
+        ~erroneusDispatch.value(\set, [nil, \running, 1 - ~erroneusGet.value(\running)], source);
+        true
+    }
+    { false }
 };
 )
