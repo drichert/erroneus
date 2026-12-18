@@ -494,8 +494,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                     .action_({ |slider|
                         var entry = ~erroneusWaveforms[index];
                         if(entry.notNil and: { entry[\status] == \ready }, {
-                            entry[\sensitivity] = slider.value;
-                            ~erroneusWaveformRecompute.value(entry);
+                            ~erroneusWaveformSetSensitivity.value(entry, slider.value);
                             if(~erroneusApplySnap.notNil, { ~erroneusApplySnap.value(index); });
                             ~erroneusSeqFollow.value(index);
                             ~erroneusWaveformRefresh.value(index);
