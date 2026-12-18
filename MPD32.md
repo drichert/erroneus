@@ -58,6 +58,6 @@ Akai doesn't document the preset SysEx format; the layout below was decoded on 2
 
 There is no checksum: the factory "Generic" presets 21–30 differ only in byte 7.
 
-**Writing.** Send the dump unchanged in form (command `10`) on Port 1, e.g. `amidi -p hw:X,0,0 -s file.syx`. The unit stores it in the slot named by byte 7 and replies `F0 47 00 6C 11 00 02 <slot> 00 F7`; resending a dump identical to what the slot already holds produced no reply. Only change fields whose meaning is known; leave undecoded bytes as dumped.
+**Writing.** Send the dump unchanged in form (command `10`) on Port 1, e.g. `amidi -p hw:X,0,0 -s file.syx`. The unit stores it in the slot named by byte 7 and replies `F0 47 00 6C 11 00 02 <slot> 00 F7`; resending a dump identical to what the slot already holds produced no reply. The unit keeps playing its previous copy of a preset after a write, even with the new name on screen, until you switch to another preset and back. Only change fields whose meaning is known; leave undecoded bytes as dumped.
 
 The Erroneus preset was made this way from preset 21. Factory backups are kept locally (`mpd32/dumps/`, git-ignored), not in the repository.
