@@ -35,6 +35,9 @@ try({
             if(def.notNil, {
                 def.asBytes;
                 if(def.allControlNames.collect(_.name).includes(\bus).not, { Error(tag ++ " needs a bus control").throw; });
+                (slot[\modControls] ? []).do({ |k|
+                    if(def.allControlNames.collect(_.name).includes(k).not, { Error(tag ++ " lacks modulation control " ++ k).throw; });
+                });
                 keys.do({ |k| if(def.allControlNames.collect(_.name).includes(k).not, { Error(tag ++ " lacks control " ++ k).throw; }); });
             });
             (m[\bands].collect(_[\keys]).flatten ++ m[\switches]).do({ |k|
@@ -72,6 +75,36 @@ try({
     if(~erroneusResetClock.isNil or: { ~erroneusSetModSyncDivision.isNil }, {
         Error("Clock reset or modulation sync setter missing").throw;
     });
+    // Envelopes: every field is a track control with a default in the store,
+    // every clock interval divides the 64-beat cycle, and envelopes start disconnected.
+    {
+        var controls = ~erroneusMakeTrackDef.value.allControlNames.collect(_.name);
+        var defaults = ~erroneusDefaultParams.value(0);
+        4.do({ |env|
+            ~erroneusEnvParamFields.do({ |field|
+                var name = ~erroneusEnvParamName.value(env, field);
+                if(controls.includes(name).not or: { defaults[name].isNil }, { Error("Envelope control " ++ name ++ " missing").throw; });
+                if(~erroneusEnvNormalize.value(field, defaults[name], defaults[~erroneusEnvParamName.value(env, \sync)]) != defaults[name], {
+                    Error("Envelope default " ++ name ++ " is not a valid value").throw;
+                });
+            });
+            if(defaults[~erroneusEnvParamName.value(env, \target)] != 0, { Error("Envelopes must start disconnected").throw; });
+        });
+        // Every destination has a range control whose default is a valid value.
+        if(~erroneusModDestinations.size != ~erroneusModTargetMax, { Error("One range entry per destination").throw; });
+        ~erroneusModDestinations.do({ |d, i|
+            var name = ~erroneusModRangeName.value(i + 1);
+            if(controls.includes(name).not or: { defaults[name] != d[\range] }
+                or: { ~erroneusModRangeNormalize.value(i + 1, d[\range]) != d[\range] }, {
+                Error("Modulation range " ++ name ++ " missing or invalid").throw;
+            });
+        });
+        ~erroneusEnvDivisions.do({ |d| if((64 % (4 / d)) != 0, { Error("Envelope interval does not divide master cycle").throw; }); });
+        if(~erroneusEnvNormalize.value(\division, 3) != 4 or: { ~erroneusEnvNormalize.value(\attack, 0.2, 1) != 0.25 }
+            or: { ~erroneusEnvNormalize.value(\attack, 0.2, 0) != 0.2 } or: { ~erroneusEnvNormalize.value(\target, 20) != ~erroneusModTargetMax }, {
+            Error("Envelope values do not snap or clip").throw;
+        });
+    }.value;
     // Math-only reference test: 120 BPM, 4 grains/beat, 2.1 seconds
     // at 48 kHz has 16 subdivision boundaries. This does NOT prove
     // scsynth scheduling or audio bus/UGen behavior.
@@ -119,8 +152,12 @@ try({
     if(~erroneusOpenModGUI.isNil, {
         Error("Erroneus modulation GUI function was not loaded").throw;
     });
-    if(~erroneusModTargetNames.size != 13, {
-        Error("Expected Off plus 12 modulation destinations").throw;
+    if(~erroneusModTargetNames.size != (~erroneusModTargetMax + 1) or: { ~erroneusModTargetNames[~erroneusModTargetGrainSync] != "Grain sync" }
+        or: { ~erroneusModTargetNames[~erroneusModTargetFilterCutoff] != "Filter cutoff" }, {
+        Error("Expected Off plus 14 modulation destinations, ending with Grain sync and Filter cutoff").throw;
+    });
+    if(~erroneusEnvDivisionNames.size != ~erroneusEnvDivisions.size or: { ~erroneusEnvTriggerNames.size != ~erroneusEnvTriggers.size }, {
+        Error("Envelope menus must match the engine's divisions and triggers").throw;
     });
     if(~erroneusModControlName.value(0, \wave) != \mod1Wave, {
         Error("Modulator control naming mismatch").throw;

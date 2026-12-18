@@ -224,9 +224,36 @@ if(~erroneusOpenGUI.isNil, {
             if(~erroneusModRows.size != 4, {
                 Error("Expected four modulator rows").throw;
             });
-            if(~erroneusModRows[0][1].items.size != 13, {
-                Error("Expected Off and thirteen modulation destinations").throw;
+            if(~erroneusModRows[0][1].items.size != 15, {
+                Error("Expected Off and fourteen modulation destinations").throw;
             });
+            // Envelope rows show the engine's store and write through its setters.
+            if(~erroneusModEnvRows.size != 4 or: { ~erroneusModEnvRows[0][\target].items.size != 15 }, {
+                Error("Expected four envelope rows with every destination").throw;
+            });
+            ~erroneusModEnvRows[0][\target].valueAction_(~erroneusModTargetGrainSync);
+            ~erroneusModEnvRows[0][\times][\attack][0].valueAction_(1);
+            if(~erroneusTrackParams[0][\env1Target] != ~erroneusModTargetGrainSync or: { ~erroneusTrackParams[0][\env1Attack] != 16 }, {
+                Error("Envelope controls must reach the parameter store").throw;
+            });
+            ~erroneusModEnvRows[0][\trigger].valueAction_(1);
+            0.05.wait;
+            if(~erroneusModEnvRows[0][\rate].visible.not or: { ~erroneusModEnvRows[0][\division].visible }, {
+                Error("Free trigger shows its rate instead of the bar division").throw;
+            });
+            ~erroneusModEnvRows[0][\sync].valueAction_(0);
+            0.05.wait;
+            if(~erroneusTrackParams[0][\env1Sync] != 0 or: { ~erroneusModEnvRows[0][\times][\attack][1].string != ~erroneusEnvFormatTime.value(16 * 60 / ~erroneusBPM, 0) }, {
+                Error("Switching to seconds must convert the shown times: " ++ ~erroneusModEnvRows[0][\times][\attack][1].string).throw;
+            });
+            ~erroneusResetEnv.value(0, 0);
+            // Range boxes write through the engine setter, clipped to the destination's limits.
+            if(~erroneusModRangeBoxes.size != ~erroneusModTargetMax, { Error("Expected one range box per destination").throw; });
+            ~erroneusModRangeBoxes[~erroneusModTargetFilterCutoff - 1].valueAction_(4);
+            if(~erroneusTrackParams[0][\modRange14] != 4, { Error("Range box must reach the parameter store").throw; });
+            ~erroneusResetModRanges.value(0);
+            0.05.wait;
+            if(~erroneusModRangeBoxes[~erroneusModTargetFilterCutoff - 1].value != 10, { Error("Range boxes must follow the store").throw; });
             // A new engine session must discard stale values without sending
             // old panel settings to the newly created Synths.
             ~erroneusGuiValues[0][\grainMix] = 0.05;

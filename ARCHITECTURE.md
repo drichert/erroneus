@@ -154,7 +154,19 @@ Each slot produces a control-rate waveform. Its selected target determines where
 
 Final destination limits are enforced after summing modulation. No language-side high-frequency scheduling is required. Stepped random can intentionally produce discontinuities.
 
-Limitations: envelope modes are free-running periodic decays, not audio-following or externally gated; no clock synchronization, modulation-to-modulation routing, phase reset, or persistent scenes.
+Limitations: envelope modes are free-running periodic decays, not audio-following or externally gated; no clock synchronization, modulation-to-modulation routing, phase reset, or persistent scenes. (Clock sync came in v0.5; the ADSR envelopes below replace the decay mode for triggered shapes.)
+
+### Modulation range
+
+How far full depth moves each destination is a per-track setting. `~erroneusModDestinations` in `erroneus-v0.scd` lists the destinations in ID order with a key, menu name, unit, default range and limits; the panel's destination menus and range grid are built from it. The track synth has one `\modRange<id>` control per destination: the bounded per-destination sum (−1..1) is multiplied by it, then applied additively (position, density, scan, drift, mixes, drive, reverb), in octaves (grain length and pitch, resonator pitch and decay, filter cutoff) or in whole grid steps (grain sync). The parameter's own final limits still apply. `~erroneusSetModRange` clips (and rounds grain sync) and records the value in the parameter store; projects store `modRanges` by destination key, so a reordered list still loads.
+
+### Envelopes
+
+Each track also has four ADSR envelopes (`env<n><Field>` controls; fields in `~erroneusEnvParamFields`). Each routes to one destination from the same list as the modulators, with a signed depth of −1 to +1, and is summed into the same bounded per-destination total. Triggers: **clock** (every `division`-th of a four-beat bar, 0.25–16, counted on the shared 64-beat phase, so intervals divide the cycle, follow pause, and a reset fires on the new downbeat), **free** (Hz), or **sequence step** (each played step's trigger, rests excluded). The gate is held for `gate` after a trigger and then released; it drops for the trigger's control block so a trigger during a held gate restarts the attack from the current level. With `sync` = 1, attack, decay, release and gate are beats, applied through `EnvGen`'s `timeScale` at 60/BPM; with 0 they are seconds. `~erroneusSetEnvParam` validates and snaps values (synced times to powers of two from 1/64 to 16 beats, divisions to the list); `~erroneusSetEnvSync` converts times between units at the current tempo. The Modulation Lab reads envelope values straight from the parameter store. `tests/envelope-render.scd` renders a track in NRT and checks clock and free envelope timing, a disconnected envelope, and the grain sync destination.
+
+### Grain sync destination
+
+Destination 13 (`~erroneusModTargetGrainSync`) moves a synced grain grid in whole doublings or halvings: the summed modulation × 4, rounded, is added to log2 of the base division, and the result is clipped to 1–16 grains per beat. Free grains (division 0) are unaffected; modulation cannot turn the grain clock on or off. The grid counts sixteenth-beat ticks of the 64-beat phase and fires on the ticks the current division lands on; because the divisions are nested powers of two, a change from modulation or the panel moves to the new grid at the next tick without an extra or a lost grain. This replaces the earlier per-division phase wrap, which could add a grain on a mid-beat change.
 
 ## Loaded samples (v0.3, extended in v0.6)
 
@@ -228,7 +240,7 @@ The four tracks share a single server-side fixed-4/4 musical timeline. A dedicat
 
 Global tempo is 30–300 BPM (120 default). A tempo change adjusts the phasor increment without resetting its phase. Pause stops musical-phase advancement and suppresses quantized grain events; resume continues from the held phase. An explicit reset trigger moves phase to bar 1, beat 1. When playing, reset generates a downbeat event; when paused, it sets phase to the downbeat without firing events. Engine stop/restart initializes a new transport at phase zero. Meter is fixed at four beats per bar in this prototype.
 
-Each track defaults to clockDivision=0 and keeps its original probabilistic Dust.kr grain triggering. Clock divisions of 1, 2, 4, 8 or 16 specify evenly spaced *grains per beat*. Grain onsets derive from audio-rate phase discontinuities. Changing a division mid-beat can cause an extra trigger; parameter changes are not yet bar-quantized. Free-mode direct file playback, scan and granular read position remain independent of transport.
+Each track defaults to clockDivision=0 and keeps its original probabilistic Dust.kr grain triggering. Clock divisions of 1, 2, 4, 8 or 16 specify evenly spaced *grains per beat*. Grain onsets are audio-rate sixteenth-beat ticks of the shared phase that land on the division's grid (see *Grain sync destination*), so changing a division mid-beat no longer adds a trigger; parameter changes are not yet bar-quantized. Free-mode direct file playback, scan and granular read position remain independent of transport.
 
 Each of four per-track modulators independently defaults to *free-running Hz* mode. Optional modNSyncDivision controls accept 1, 2, 4, 8 or 16 **cycles per four-beat bar** (or 0 for Hz mode). Sine/triangle waves derive phase from the shared clock; step/smooth-random and decay-envelope sources trigger on shared subdivisions. Smooth-random interpolation time and envelope decay are fixed in seconds for now; they do not scale with tempo. During transport pause, periodic phase is held and new grid events cease, but existing envelopes and smoothing tails may decay.
 
@@ -264,7 +276,7 @@ The slots are listed in `~erroneusInsertSlots` (in chain order) in `erroneus-v0.
 
 Switching modules frees the old synth and starts the new one in a single bundle, placed right after the nearest running insert earlier in the chain (or after the track synth), so the slots keep their order whichever are Off. The change is not crossfaded, so a click is possible.
 
-Insert parameters are not modulation destinations yet. Continuous parameters are the intended destinations: their `ControlSpec` maps a modulation amount onto the parameter, and every module smooths its controls with a short `Lag`, so modulation will not zipper. Routing the track's modulators to an insert synth (for example over a control bus per destination) is still to be built.
+Filter cutoff is the first insert modulation destination (`~erroneusModTargetFilterCutoff`, 14). The track synth sums that destination like any other and writes it, in octaves, to a per-track control bus, `~erroneusInsertModBuses`, passed to the track as `insertModBus`. A slot lists the controls its modules must have in `modControls` (the filter slot: `cutoffMod`); when an insert synth starts, the engine maps those controls to the track's bus channels in order (`"c<index>"` arguments in the same bundle), and the compile test checks every module has them. The insert runs after the track synth in the same block, so it reads the current value with no extra latency. The value on the bus is already in octaves (the summed modulation times the track's Filter cutoff range, 10 by default: the whole 20 Hz–20 kHz range, so full depth opens or closes the filter from any setting); each filter model adds `cutoffMod` octaves to its frequency after the knob glide (the comb applies it to Freq), clipped to the model's range. Other insert parameters are not destinations yet; adding one means a bus channel, an entry in `modControls`, a destination ID and a menu name.
 
 ### Filter models
 
@@ -295,7 +307,11 @@ tracks[4]
                          absolutePath, normalize (bool) }
   params        amp grainMix density grainDur pitch position scanHz spray
                 ringMix root ringTime drive space evolve
-  mods[4]       wave (0-4) target (0-12) rate (Hz) depth (0-1) syncDivision
+  mods[4]       wave (0-4) target (0-14) rate (Hz) depth (0-1) syncDivision
+  modRanges     { <destination key>: full-depth range }, optional, defaults when absent
+  envs[4]       target (0-14) depth (-1..1) trigger (0 clock | 1 free | 2 sequence)
+                division (0.25-16 per bar) rate (Hz) sync (0 seconds | 1 beats)
+                attack decay sustain (0-1) release gate; optional, defaults when absent
   mute, grainDivision
   filter        module (id, e.g. "multimode" | "ladder" | "comb" | "off"),
                 settings { <module id>: { <param key>: value } } for every module
