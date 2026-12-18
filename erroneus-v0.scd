@@ -156,25 +156,25 @@
 // the synths play. Direct ~erroneusTracks[i].set calls bypass the store.
 // The main track parameters, in panel order: the one definition of their
 // labels, units, ranges, warps and defaults. A default may differ per track
-// (an array of four). lag is the smoothing time in seconds applied in the
-// synth; Level is smoothed on the output strip, Position is not smoothed so
-// that jumps (and onset snap) stay jumps, and Random evolve is left as it
-// was. erroneus-control.scd builds the parameter registry from this table;
+// (an array of four). smooth: true means the synth glides to new values
+// (time: ~erroneusSmoothTime, see erroneus-control.scd); Level is smoothed on
+// the output strip, Position is not smoothed so that jumps (and onset snap)
+// stay jumps, and Random evolve is left as it was. erroneus-control.scd builds the parameter registry from this table;
 // the key lists, ranges and defaults below derive from it.
 ~erroneusTrackParamSpecs = [
     (key: \amp, label: "Level", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.25),
-    (key: \grainMix, label: "Grain mix", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.8, lag: 0.05),
-    (key: \density, label: "Grains / sec", unit: "gr/s", lo: 0, hi: 40, warp: \lin, default: [12.0, 16.0, 10.0, 19.0], lag: 0.05),
-    (key: \grainDur, label: "Grain length", unit: "s", lo: 0.018, hi: 1.3, warp: \exp, default: 0.22, lag: 0.05),
-    (key: \pitch, label: "Grain pitch", unit: "", lo: -4, hi: 4, warp: \lin, default: [1.0, 0.5, 1.5, -0.75], lag: 0.05),
+    (key: \grainMix, label: "Grain mix", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.8, smooth: true),
+    (key: \density, label: "Grains / sec", unit: "gr/s", lo: 0, hi: 40, warp: \lin, default: [12.0, 16.0, 10.0, 19.0], smooth: true),
+    (key: \grainDur, label: "Grain length", unit: "s", lo: 0.018, hi: 1.3, warp: \exp, default: 0.22, smooth: true),
+    (key: \pitch, label: "Grain pitch", unit: "", lo: -4, hi: 4, warp: \lin, default: [1.0, 0.5, 1.5, -0.75], smooth: true),
     (key: \position, label: "Position", unit: "file", lo: 0, hi: 1, warp: \lin, default: 0.35),
-    (key: \scanHz, label: "Scan Hz", unit: "Hz", lo: -0.2, hi: 0.2, warp: \lin, default: 0.0, lag: 0.05),
-    (key: \spray, label: "Position drift", unit: "file", lo: 0, hi: 0.25, warp: \lin, default: 0.0, lag: 0.05),
-    (key: \ringMix, label: "Resonance", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.0, lag: 0.05),
-    (key: \root, label: "Resonator Hz", unit: "Hz", lo: 40, hi: 1000, warp: \exp, default: [55.0, 80.0, 135.0, 220.0], lag: 0.05),
-    (key: \ringTime, label: "Ring decay", unit: "s", lo: 0.02, hi: 0.8, warp: \exp, default: 0.15, lag: 0.05),
-    (key: \drive, label: "Drive", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.0, lag: 0.05),
-    (key: \space, label: "Reverb", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.0, lag: 0.05),
+    (key: \scanHz, label: "Scan Hz", unit: "Hz", lo: -0.2, hi: 0.2, warp: \lin, default: 0.0, smooth: true),
+    (key: \spray, label: "Position drift", unit: "file", lo: 0, hi: 0.25, warp: \lin, default: 0.0, smooth: true),
+    (key: \ringMix, label: "Resonance", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.0, smooth: true),
+    (key: \root, label: "Resonator Hz", unit: "Hz", lo: 40, hi: 1000, warp: \exp, default: [55.0, 80.0, 135.0, 220.0], smooth: true),
+    (key: \ringTime, label: "Ring decay", unit: "s", lo: 0.02, hi: 0.8, warp: \exp, default: 0.15, smooth: true),
+    (key: \drive, label: "Drive", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.0, smooth: true),
+    (key: \space, label: "Reverb", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.0, smooth: true),
     (key: \evolve, label: "Random evolve", unit: "", lo: 0, hi: 1, warp: \lin, default: 0.0)
 ];
 ~erroneusParamKeys = ~erroneusTrackParamSpecs.collect(_[\key]);
@@ -810,8 +810,8 @@
     })
 };
 
-// Continuous controls are smoothed in the synth (a control lag), with the
-// time each parameter's registry entry gives (see ~erroneusControlLags).
+// Continuous controls are smoothed in the synth (a control lag); the times
+// come from ~erroneusControlLags when the engine starts.
 ~erroneusMakeTrackDef = {
     var graph = {
         |out = 0, sampleBuf = 0, sampleRightBuf = 0, loaded = 0, startOffset = 0, clockPhaseBus = 0, clockDivision = 0,

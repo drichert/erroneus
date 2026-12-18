@@ -64,6 +64,8 @@ Track meters display measured post-fader, pre-mute stereo sample peaks, includin
 
 **Selected track and keys.** One track is selected at a time; the Modulation and Sequencer windows show it, and their track menus change it for every window. In any Erroneus window: **Esc** panic, **1–4** select a track, **M** mute or unmute the selected track, **P** pause or resume the clock. Keys typed into a focused number or text box go to that box.
 
+**Smoothing.** Continuous sound parameters glide to new values over 50 ms, so knob and fader steps don't zipper. To try another time, set `~erroneusSmoothTime = 0.1;` (or one parameter: `~erroneusSmoothOverrides[\pitch] = 0.1;`, 0 for off), then restart with `~erroneusStop.value; ~erroneusStart.value;`.
+
 **Recommended listening sequence:** isolate grains with `ringMix = 0`, `drive = 0`, `space = 0`, then sweep grain length, pitch, scan, and density. Add resonance and drive back one at a time. Start at low monitoring volume.
 
 ### Filter

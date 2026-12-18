@@ -44,14 +44,25 @@ try({
         var info = ~erroneusParams[key];
         if(~erroneusParamRanges[key] != [info[\lo], info[\hi]], { fail.(key ++ " project range differs from registry") });
     });
-    // Smoothing: each track synth control's lag is its registry lag.
+    // Smoothing: each track synth control's lag is its glide time.
     ~erroneusMakeTrackDef.value.allControlNames.do({ |c|
-        var want = ~erroneusParams[c.name] !? { |e| e[\lag] } ? 0;
-        if((c.lag ? 0) != want, { fail.("control " ++ c.name ++ " lag " ++ c.lag ++ ", registry says " ++ want) });
+        var want = ~erroneusParamLag.value(c.name);
+        if((c.lag ? 0) != want, { fail.("control " ++ c.name ++ " lag " ++ c.lag ++ ", expected " ++ want) });
     });
-    if(~erroneusParams[\drive][\lag] != 0.05 or: { ~erroneusParams[\position][\lag].notNil }
-        or: { ~erroneusParams[\mod2Depth][\lag] != 0.05 } or: { ~erroneusParams[\mod2Target][\lag].notNil }, {
+    if(~erroneusParamLag.value(\drive) != 0.05 or: { ~erroneusParamLag.value(\position) != 0 }
+        or: { ~erroneusParamLag.value(\mod2Depth) != 0.05 } or: { ~erroneusParamLag.value(\mod2Target) != 0 }, {
         fail.("continuous controls are smoothed; position and discrete controls are not") });
+    // The glide is configurable, globally and per parameter, for the next engine start.
+    ~erroneusSmoothTime = 0.12;
+    ~erroneusSmoothOverrides[\pitch] = 0;
+    {
+        var lags = ();
+        ~erroneusMakeTrackDef.value.allControlNames.do({ |c| lags[c.name] = c.lag ? 0 });
+        if(lags[\drive] != 0.12 or: { lags[\pitch] != 0 } or: { lags[\position] != 0 }, {
+            fail.("smoothing settings must reach the SynthDef: " ++ [lags[\drive], lags[\pitch]]) });
+    }.value;
+    ~erroneusSmoothTime = 0.05;
+    ~erroneusSmoothOverrides.clear;
     if(~erroneusParams[\pitch][\modTarget] != 4 or: { ~erroneusParams[\amp][\modTarget].notNil }, {
         fail.("modulation destination IDs") });
 
