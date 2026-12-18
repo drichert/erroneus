@@ -115,7 +115,7 @@ This roadmap supersedes the original linear hardware-controller milestones. Erro
 ### P4 — Physical performance interfaces
 
 - [ ] Develop mouse/keyboard gesture controls as the baseline; explore Wacom XY/pressure and recorded gestures.
-- [ ] Integrate MPD32 (#15), MIDI/NRPN and OSC through the shared command layer, including pickup, rate limiting, track selection and panic. Avoid device-specific DSP dependencies.
+- [ ] Integrate MPD32 (#15), MIDI/NRPN and OSC through the shared command layer, including pickup, rate limiting, track selection and panic. Avoid device-specific DSP dependencies. Captured MPD32 behavior and the current preset map are in [MPD32.md](MPD32.md).
 
 ### Deferred
 
