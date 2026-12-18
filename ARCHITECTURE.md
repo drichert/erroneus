@@ -263,6 +263,17 @@ The stores behind the registry are still the existing ones (`~erroneusTrackParam
 
 `tests/control.scd` checks that every track synth control's lag matches its glide time, that the settings reach the SynthDef, and, with a stand-in synth, the rate limit's timing.
 
+### MIDI controller adapter (#15)
+
+`erroneus-midi.scd` (loaded by `erroneus-v0.scd`, no server or device needed) turns MIDI input into dispatcher commands with the source `\mpd32`. It adds no semantics of its own: a controller map (`~erroneusMidiMaps[name]`) is plain data, a list of bindings from a message (`cc`, `note`, `touch` or `mmc`, channel, number) to a registry parameter (track 0–3, `\selected` or none; the 0–127 value is a normalized position) or to a command or named action run on press. `~erroneusMidiUse.(name)` switches maps; `~erroneusMidiHandle.(msg, chan, num, value)` is the whole input path, so `tests/midi.scd` drives it without a device. `~erroneusMidiConnect` finds the map's device by ALSA client and port name and listens to that source only; the engine calls it at start (`~erroneusMidiAutoConnect = false` skips that). Device loss is not detected: reconnect by calling it again.
+
+- *Pickup.* Bindings are `\catch` (default) or `\jump`. A catching control is released by any change to its parameter from another source, by a change of selected track (for `\selected` bindings), by a new insert module (for that slot's parameters), and, as a fallback for state that changes without a notification, when the value no longer matches what the control last set. It catches again when its position comes within 0.02 of the value or moves across it. `selectionMorph` is a registry parameter (it reads 0 and ignores sets without a ready waveform), so morph faders pick up like the others.
+- *Rate limit.* Each binding dispatches at most `~erroneusMidiMaxHz` (60) times per second, holding the latest value as the engine's own limiter does; track parameters are also limited and smoothed on their way to the server.
+- *Transport and clock.* Only MMC transport is used (the MPD32 also sends realtime Start/Stop). MIDI clock and other realtime messages are not listened to: the internal clock stays the only timing authority until external sync is built on purpose.
+- *Status.* `~erroneusMidiStatusText` gives one line, the device and controls moved but still waiting for pickup with the direction to move them; the main window shows it.
+
+The provisional MPD32 map is in README.md and MPD32.md. NRPN and relative (INC/DEC) knob modes are not used yet: all factory presets and the Erroneus preset send plain CC.
+
 ### OSC contract (specified, not implemented)
 
 When an OSC interface is added it should map one-to-one onto the dispatcher and registry, so it adds no semantics of its own. It should listen on localhost only unless explicitly configured. Tracks are 0-based (the panels show 1–4); global parameters use track -1. Values are floats; toggles are 0/1; choices (insert modules) are strings.

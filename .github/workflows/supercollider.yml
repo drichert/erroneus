@@ -61,6 +61,16 @@ jobs:
             echo "SuperCollider command layer test reported an error"
             exit 1
           fi
+      - name: Test MIDI adapter
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 60s xvfb-run -a sclang -D tests/midi.scd 2>&1 | tee /tmp/erroneus-sc-midi.log
+          grep -q "ERRONEUS_MIDI_TEST_OK" /tmp/erroneus-sc-midi.log
+          if grep -q "ERROR:" /tmp/erroneus-sc-midi.log; then
+            echo "SuperCollider MIDI adapter test reported an error"
+            exit 1
+          fi
       - name: Test project save and load
         shell: bash
         run: |

@@ -217,7 +217,7 @@ The **A** and **B** menus pick two sets, and the slider beside them morphs the s
 
 Sets store frame spans, not region numbers, so they survive onset edits and sensitivity changes: a region belongs to a set when its middle lies inside one of the set's spans. Sets belong to the loaded file and are cleared when the sample is replaced. They are saved in projects.
 
-The slider is meant for a hardware fader (MPD32 mapping is still to come). From code:
+On the MPD32, faders 2, 4, 6 and 8 morph tracks 1–4 (see *MPD32 controller*). From code:
 
 ```supercollider
 ~erroneusSaveSelectionSet.value(0);             // save track 1's selection; returns the set id
@@ -226,13 +226,29 @@ The slider is meant for a hardware fader (MPD32 mapping is still to come). From 
 ~erroneusSetSelectionMorph.value(0, 0.5);       // 0 = A, 1 = B
 ```
 
+### MPD32 controller
+
+With an Akai MPD32 connected over USB and its preset 1 set to "Erroneus" (see `MPD32.md`), the engine connects to it when it starts; evaluate `~erroneusMidiConnect.value` after plugging it in later. The map is provisional:
+
+| Control (bank A unless noted) | Does |
+|---|---|
+| Faders 1, 3, 5, 7 | Level of tracks 1–4 (−60 to 0 dB, like the on-screen fader; bottom is silent) |
+| Faders 2, 4, 6, 8 | Selection morph of tracks 1–4 |
+| Knobs 1–8 | Selected track: Grains/sec, Grain length, Grain pitch, Position, Scan Hz, Position drift, Resonator Hz, Ring decay |
+| Knobs 1–8, bank B | Selected track: filter Cutoff, filter Res, Mod 1 rate, Mod 1 depth, Mod 2 rate, Mod 2 depth, Env 1 depth; knob 8 the metronome |
+| S1–S4 | Select track 1–4 |
+| S5, S6, S8 | Mute/unmute the selected track, reset it, PANIC |
+| Play, Stop, Rewind | Resume the clock; pause it (a second Stop goes to bar 1); bar 1 |
+
+Knobs and faders **pick up**: after the value has changed elsewhere (a window, a project, another selected track), a control does nothing until you move it to the current value, and then follows. The main window's MIDI line lists controls waiting for pickup and which way to move them. The pads are not mapped yet.
+
 ### Position reference
 
 Position is an absolute fraction of the loaded file. Scan and drift offset it; Scan Hz defaults to 0.
 
 ### Performance input direction
 
-Keyboard and mouse are baseline devices for the next gesture surface. An older Wacom Bamboo/Intuos tablet should initially act through mouse-compatible X/Y movement, with pressure and pen buttons explored later through an optional Linux input-to-OSC adapter if supported by the model. Physical MPD32 mapping remains optional. Avoid hard-wiring device events into SynthDefs: gesture sources should converge on a shared set of performance commands and parameters. See ARCHITECTURE.md.
+Keyboard and mouse are baseline devices for the next gesture surface. An older Wacom Bamboo/Intuos tablet should initially act through mouse-compatible X/Y movement, with pressure and pen buttons explored later through an optional Linux input-to-OSC adapter if supported by the model. The MPD32 mapping (above) is optional. Avoid hard-wiring device events into SynthDefs: gesture sources should converge on a shared set of performance commands and parameters. See ARCHITECTURE.md.
 ## Shared musical clock (v0.5 experiment)
 
 Erroneus has **one audio-server transport** for all four tracks. The clock publishes shared beat phase, fixed 4/4 bar phase, a reset pulse and a running gate on four private audio-bus channels. All four tracks use that same clock. Grain onsets and each of four modulation slots may be synchronized independently; the default remains free-running.

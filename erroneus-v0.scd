@@ -1795,6 +1795,11 @@
             ~erroneusSampleNotify.value;
             if(~erroneusAutosaveReset.notNil, { ~erroneusAutosaveReset.value; });
 
+            // A new session starts with unknown controller positions.
+            // ~erroneusMidiAutoConnect = false before loading skips the device.
+            if(~erroneusMidiConnect.notNil and: { ~erroneusMidiAutoConnect != false }, {
+                if(~erroneusMidiEndpoint.isNil, { ~erroneusMidiConnect.value }, { ~erroneusMidiReleaseAll.value });
+            });
             "Erroneus v0.6 running: four tracks on one musical clock.".postln;
             "Tempo: ~erroneusSetTempo.value(120);".postln;
             "Sync track 1: ~erroneusSetTrackDivision.value(0, 4);".postln;
@@ -1812,6 +1817,12 @@
 (thisProcess.nowExecutingPath !? { |p| p.dirname +/+ "erroneus-control.scd" }) !? { |path|
     if(File.exists(path), { thisProcess.interpreter.executeFile(path) }, {
         "erroneus-control.scd was not found beside erroneus-v0.scd; the command layer is unavailable.".warn;
+    });
+};
+// The MIDI controller adapter (erroneus-midi.scd), on the command layer.
+(thisProcess.nowExecutingPath !? { |p| p.dirname +/+ "erroneus-midi.scd" }) !? { |path|
+    if(File.exists(path) and: { ~erroneusDispatch.notNil }, { thisProcess.interpreter.executeFile(path) }, {
+        "erroneus-midi.scd was not found beside erroneus-v0.scd; MIDI control is unavailable.".warn;
     });
 };
 

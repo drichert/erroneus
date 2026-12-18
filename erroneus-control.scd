@@ -63,6 +63,18 @@ add.((key: \selectedTrack, scope: \global, label: "Selected track", kind: \stepp
         set: { |t, v| ~erroneusSetParam.value(t, p[\key], v) })));
 });
 
+// Level faders are linear in dB: position 0-1 is -60 to 0 dB, and the bottom
+// is silence. Panels and controllers use the same curve.
+~erroneusLevelPosition = { |amp|
+    amp.max(0.001).ampdb.linlin(-60, 0, 0, 1)
+};
+~erroneusLevelAmp = { |position|
+    if(position <= 0, { 0 }, { position.linlin(0, 1, -60, 0).dbamp })
+};
+reg[\amp].putAll((
+    toNormal: { |v| ~erroneusLevelPosition.value(v) },
+    fromNormal: { |n| ~erroneusLevelAmp.value(n) }));
+
 // Modulators: four per track.
 4.do({ |slot|
     var name = { |field| ~erroneusModParamName.value(slot, field) };
@@ -153,6 +165,13 @@ add.((key: \fadeOutMs, scope: \track, label: "Fade out", unit: "ms", lo: 0, hi: 
 
 add.((key: \snap, scope: \track, label: "Snap to onsets", kind: \toggle, default: 0,
     get: { |t| ~erroneusSnapOnsets[t].binaryValue }, set: { |t, v| ~erroneusSetSnapOnsets.value(t, v) }));
+// A/B selection morph (erroneus-waveform.scd). It belongs to the loaded file's
+// analysis: without a ready waveform it reads 0 and setting it does nothing.
+add.((key: \selectionMorph, scope: \track, label: "Selection morph", unit: "", lo: 0, hi: 1, warp: \lin, default: 0,
+    get: { |t|
+        ~erroneusWaveforms !? { |w| w[t] } !? { |e| if(e[\status] == \ready, { e[\morph] }) }
+    },
+    set: { |t, v| ~erroneusSetSelectionMorph !? { |f| f.value(t, v) } }));
 
 // Insert slots: the value is the current module id.
 ~erroneusInsertKinds.do({ |kind|

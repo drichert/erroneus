@@ -1,11 +1,7 @@
 // Shared mixer widgets. A linear dB scale makes faders and meters easy to read.
 (
-~erroneusLevelPosition = { |amp|
-    amp.max(0.001).ampdb.linlin(-60, 0, 0, 1)
-};
-~erroneusLevelAmp = { |position|
-    if(position <= 0, { 0 }, { position.linlin(0, 1, -60, 0).dbamp })
-};
+// The fader curve (~erroneusLevelPosition, ~erroneusLevelAmp) is defined by
+// the command layer (erroneus-control.scd), so MIDI faders share it.
 ~erroneusLevelLabel = { |amp|
     if(amp <= 0, { "-inf dB" }, { amp.ampdb.round(0.1).asString ++ " dB" })
 };

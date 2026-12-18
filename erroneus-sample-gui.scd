@@ -653,7 +653,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                     .toolTip_("Morph the selection from set A (left) to set B (right)")
                     .action_({ |slider|
                         ~erroneusSampleMorphLabels[index].string_(~erroneusSampleMorphLabel.value(slider.value));
-                        ~erroneusSetSelectionMorph.value(index, slider.value);
+                        ~erroneusDispatch.value(\set, [index, \selectionMorph, slider.value], \samplePanel);
                     });
                 ~erroneusWaveformViews[index] = UserView(window, Rect(18, y + 124, 924, 56))
                     .drawFunc_({ |view| ~erroneusWaveformDraw.value(index, view); })
