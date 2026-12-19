@@ -228,6 +228,12 @@ Each track has two banks of region tables (pairs of frames, padded past the last
 
 Sync Each and Retrigger rotate: at each loop the track plays the first region starting after the one it just played (fed back through `LocalIn`), found with `IndexInBetween` in the bank in force, wrapping to the first. Before, the region was the loop count modulo the region count, so any change re-indexed the rotation mid-region. A clock reset starts on the first region. `tests/region-render.scd` checks rotation through a changed selection, regions added ahead, Free switching at its wrap, Sync All finishing its loop, and reset.
 
+### Pads
+
+A pad hit (`pad` command, `~erroneusPadHit`) resolves its region in the language (`~erroneusPadRegion`: the Nth selected region in file order, else the file's Nth region), sets Position, and sends the region's frames and velocity gain to the track with a trigger (`jumpStart`, `jumpEnd`, `jumpGain`, `t_jump`). The track's `padTiming` control (registry `padTiming`, saved with the project) decides when the jump happens: at once, or at the track's next boundary (the loop trigger in Sync, Retrigger and Sync All, the wrap in Free; Stem has none and jumps at once). A jump that cuts into sound (at once, or Free at its wrap) fades out over Fade out, jumps, and fades in over Fade in. At a loop boundary the pad region simply replaces the next region. Free and Stem reset their read position to the region's start and play on. Sync, Retrigger and Sync All hold the pad region (`pad[\active]`) from the jump to the next loop boundary: Sync and Sync All read it at their usual speed from a phase that starts at the jump (at a boundary, the loop's own phase), and Retrigger restarts its read there. The pad region is fed back as the region playing, so the rotation continues after it; Sync All runs on through its sequence from the pad region's place. A pad region that started mid-loop fades out before that boundary. The velocity gain multiplies direct playback for the pad region only: until that boundary, or in Free and Stem until playback passes the region's end or wraps. The pad signals live in one event (`pad`) in the track SynthDef, whose function is close to SuperCollider's limit of 255 variables. The track SynthDef is also too large for a single OSC message: the engine's `.add` loads it from a file, and the render tests do the same with `d_load`.
+
+The region bounds are control rate and the read position audio rate, and SuperCollider interpolates a control input across the block when it mixes it into audio-rate math. When a bound jumps, the read position sweeps between the old and new region for one control block, about 1.3 ms of noise. The pad jump keeps the output silent for that block. Sync and Retrigger loop boundaries have the same glitch today, with or without pads: there the read position also wraps up to a block before the control-rate region switch. Fixing that means switching regions at audio rate. `tests/region-render.scd` checks what each mode plays after a pad at once and at the next boundary, that the jump does not click, a flam, and that the velocity gain lasts for the pad region only.
+
 ## Position reference
 
 Live audio input was removed: the instrument focuses on playing back long samples, tracks and stems. Position is an absolute address in the loaded file. The server boots with zero hardware input channels. Scan Hz defaults to 0; modulation and scan are additive offsets.
@@ -256,6 +262,7 @@ Rate-limit/decimate incoming GUI or tablet events in the control layer, then smo
 | `selectTrack` | track | The track keyboard, MIDI and the single-track windows act on |
 | `resetClock` | | Bar 1, beat 1 |
 | `resetTrack` | track | Main parameters, grain sync and inserts to defaults; modulators, envelopes, mute and playback kept |
+| `pad` | track, pad 0–15, velocity 0–1 | Jump to the pad's region (see *Pads*), played at a gain from velocity |
 | `panic` | | Mute every track (levels kept), stop sequencers, pause the clock |
 
 The stores behind the registry are still the existing ones (`~erroneusTrackParams`, `~erroneusInsertStates`, `~erroneusTrackMutes`, …); the registry's accessors are the only intended path to them. `tests/control.scd` checks that every store key is registered and is a synth control, that defaults are valid, normalization round trips, dispatch, validation, notifications, selection, insert addressing, panic and reset.
@@ -277,6 +284,8 @@ The stores behind the registry are still the existing ones (`~erroneusTrackParam
 - *Rate limit.* Each binding dispatches at most `~erroneusMidiMaxHz` (60) times per second, holding the latest value as the engine's own limiter does; track parameters are also limited and smoothed on their way to the server.
 - *Transport and clock.* Only MMC transport is used (the MPD32 also sends realtime Start/Stop). MIDI clock and other realtime messages are not listened to: the internal clock stays the only timing authority until external sync is built on purpose.
 - *Status.* `~erroneusMidiStatusText` gives one line, the device and controls moved but still waiting for pickup with the direction to move them; the main window shows it.
+
+- *Pads.* A binding with `velocity: true` appends the press value (0–1) to its command's arguments; the MPD32 pads use it with the `pad` command.
 
 The provisional MPD32 map is in README.md and MPD32.md. NRPN and relative (INC/DEC) knob modes are not used yet: all factory presets and the Erroneus preset send plain CC.
 

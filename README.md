@@ -236,11 +236,21 @@ With an Akai MPD32 connected over USB and its preset 1 set to "Erroneus" (see `M
 | Faders 2, 4, 6, 8 | Selection morph of tracks 1–4 |
 | Knobs 1–8 | Selected track: Grains/sec, Grain length, Grain pitch, Position, Scan Hz, Position drift, Resonator Hz, Ring decay |
 | Knobs 1–8, bank B | Selected track: filter Cutoff, filter Res, Mod 1 rate, Mod 1 depth, Mod 2 rate, Mod 2 depth, Env 1 depth; knob 8 the metronome |
+| Pads, banks A–D | Tracks 1–4: pad N jumps to the track's Nth region and keeps playing; velocity sets that region's level |
 | S1–S4 | Select track 1–4 |
 | S5, S6, S8 | Mute/unmute the selected track, reset it, PANIC |
 | Play, Stop, Rewind | Resume the clock; pause it (a second Stop goes to bar 1); bar 1 |
 
-Knobs and faders **pick up**: after the value has changed elsewhere (a window, a project, another selected track), a control does nothing until you move it to the current value, and then follows. The main window's MIDI line lists controls waiting for pickup and which way to move them. The pads are not mapped yet.
+Knobs and faders **pick up**: after the value has changed elsewhere (a window, a project, another selected track), a control does nothing until you move it to the current value, and then follows. The main window's MIDI line lists controls waiting for pickup and which way to move them.
+
+**Pads.** The pad bank is the track (A track 1 … D track 4). Pad N plays the track's Nth selected region, in file order, or with nothing selected the file's Nth region; a pad with no such region does nothing, and a track needs its waveform analysis first. A hit moves Position (the granular read point) to the region's start at once, and jumps direct playback there:
+
+- Free and Stem carry on playing from the region's start.
+- Sync, Retrigger and Sync All play from the region's start, at the mode's speed, until the next loop boundary. The rotation then continues with the region after it.
+
+**Pad timing** (per track, in the Samples window beside Rate: *Pad: now* or *Pad: next*) chooses when direct playback jumps. *Now* jumps at once, fading the sound out and in with the track's Fade out and Fade in times; at 0 ms it cuts out and back in, with a gap of about 3 ms. *Next* lets the region playing finish and jumps at the track's next boundary: in Sync, Retrigger and Sync All the pad region takes the next loop in place of the next region; in Free the jump comes at the wrap, with the same fades; Stem has no boundary and jumps at once. Later hits before the boundary replace the waiting one. Pad timing is saved with the project.
+
+Velocity sets the level of the region the pad starts, from 0 dB at full velocity down to −24 dB (`~erroneusPadVelocityRangeDb`). When playback moves on (the next loop boundary in Sync, Retrigger and Sync All; the end of the region in Free and Stem), the track plays at its normal level again. It affects direct playback only, and Level is left alone. While a step sequence plays, it controls direct playback and a pad moves only Position. Choosing pad regions in the Samples window comes later.
 
 ### Position reference
 

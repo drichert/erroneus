@@ -1,9 +1,9 @@
 // Renders the track synth and its output strip offline (scsynth NRT, no audio device) with playback
-// regions (#19) and checks what Free, Sync, Retrigger and Sync All (#41) play. 120 BPM: one
+// regions (#19) and checks what Free, Sync, Retrigger and Sync All (#41) play, and pad jumps (#15). 120 BPM: one
 // beat is 0.5 s. The strip's limiter delays output by 2 x 10 ms lookahead.
 (
 var rate = 48000, lat = 0.02, fail = { |m| Error(m).throw };
-var dir, wavPath, quadPath, render, rms, zc, peak, jump, snd, a, b, hard, soft, joint, body, start, end, q, bank1, steady;
+var pad, padg, full, dir, wavPath, quadPath, render, rms, zc, peak, jump, snd, a, b, hard, soft, joint, body, start, end, q, bank1, steady;
 try({
     ~erroneusCompileOnly = true;
     thisProcess.interpreter.executeFile("erroneus-v0.scd");
@@ -39,7 +39,8 @@ try({
         outPath = dir +/+ ("erroneus-region-" ++ name ++ ".wav");
         score = Score([
             [0.0, [\d_recv, ~erroneusMakeClockDef.value.asBytes]],
-            [0.0, [\d_recv, ~erroneusMakeTrackDef.value.asBytes]],
+            [0.0, [\d_load, { // too large for one OSC message: load it from a file
+                ~erroneusMakeTrackDef.value.writeDefFile(dir); dir +/+ "erroneusTrack.scsyndef" }.value]],
             [0.0, [\d_recv, ~erroneusMakeTrackOutDef.value.asBytes]],
             [0.0, [\b_allocRead, 0, src ? wavPath]],
             [0.0, [\b_alloc, 1, 1024]],
@@ -216,6 +217,98 @@ try({
     snd = render.value("rotatereset", q, [\samplePlayback, 1, \sampleBeats, 0.5],
         [[0.6, [\n_set, 1000, \t_reset, 1]]], quadPath);
     if((zc.value(snd, 0.62, 0.84) - 300).abs > 40, { fail.value("a reset should restart at R0, got " ++ zc.value(snd, 0.62, 0.84)) });
+
+    // 14. Pad jumps (#15). R0-R3 selected, 0.25 s loops; at 0.6125 s (R2
+    //     playing, near a 900 Hz peak) a pad jumps to R0. Sync plays R0 from
+    //     its start until the loop boundary at 0.75 s, then the rotation goes
+    //     on after it: R1, R2. Retrigger does the same.
+    pad = { |t, span| [[t, [\n_set, 1001, \jumpStart, span[0], \jumpEnd, span[1], \t_jump, 1]]] };
+    [[\padsync, 1], [\padretrig, 2]].do({ |m|
+        snd = render.value(m[0], q, [\samplePlayback, m[1], \sampleBeats, 0.5], pad.(0.6125, q[0]), quadPath);
+        [[0.63, 0.74, 300], [0.77, 0.99, 600], [1.02, 1.24, 900]].do({ |c|
+            if((zc.value(snd, c[0], c[1]) - c[2]).abs > 40, {
+                fail.value(m[0] ++ " at " ++ c[0] ++ " s should play " ++ c[2] ++ " Hz, got " ++ zc.value(snd, c[0], c[1])) });
+        });
+        // The jump is faded out and in, with no burst from the change of
+        // region in between. (Not checked: the boundary after the pad region
+        // has the same block-long glitch as every Sync loop boundary.)
+        steady = jump.value(snd, 0.52, 0.6);
+        if(jump.value(snd, 0.6, 0.63) > (steady * 1.5), {
+            fail.value(m[0] ++ ": the jump must not click: " ++ jump.value(snd, 0.6, 0.63) ++ " vs " ++ steady) });
+    });
+
+    // A flam (a second hit 3 ms later, inside the fade) jumps once, to the
+    // second hit's region: the fade carries on instead of starting again, so
+    // the sound stays down until the jump.
+    snd = render.value("padflam", q, [\samplePlayback, 1, \sampleBeats, 0.5],
+        pad.(0.6125, q[3]) ++ pad.(0.6155, q[0]), quadPath);
+    if((zc.value(snd, 0.63, 0.74) - 300).abs > 40, { fail.value("a flam plays the second hit's region, got " ++ zc.value(snd, 0.63, 0.74)) });
+    if(jump.value(snd, 0.6, 0.63) > (jump.value(snd, 0.52, 0.6) * 1.5), { fail.value("a flam must not click") });
+    if(peak.value(snd, 0.6145, 0.6165) > (peak.value(snd, 0.55, 0.6) * 0.2), {
+        fail.value("a flam must not restart the fade: " ++ peak.value(snd, 0.6145, 0.6165)) });
+
+    // 15. Free (loop 0-1 s from 0.01 s) jumps to R3 at 0.3 s and carries on
+    //     from there: R3, then the wrap to R0.
+    snd = render.value("padfree", q, [\samplePlayback, 0], pad.(0.3, q[3]), quadPath);
+    [[0.32, 0.5, 1200], [0.58, 0.78, 300]].do({ |c|
+        if((zc.value(snd, c[0], c[1]) - c[2]).abs > 40, {
+            fail.value("Free pad at " ++ c[0] ++ " s should play " ++ c[2] ++ " Hz, got " ++ zc.value(snd, c[0], c[1])) });
+    });
+
+    // 16. Sync All (1 s loop, R0-R3 at native speed) jumps to R3 at 0.3 s
+    //     and runs on through the sequence from there (R3, R0) until the
+    //     boundary at 1 s, where the grid takes over again (R0, R1).
+    snd = render.value("padsyncall", q, [\samplePlayback, 4, \sampleBeats, 2], pad.(0.3, q[3]), quadPath);
+    [[0.32, 0.52, 1200], [0.57, 0.78, 300], [1.02, 1.22, 300], [1.27, 1.47, 600]].do({ |c|
+        if((zc.value(snd, c[0], c[1]) - c[2]).abs > 40, {
+            fail.value("Sync All pad at " ++ c[0] ++ " s should play " ++ c[2] ++ " Hz, got " ++ zc.value(snd, c[0], c[1])) });
+    });
+
+    // 17. Stem moves to the pad region's start and plays on.
+    snd = render.value("padstem", [], [\samplePlayback, 3], pad.(0.3, q[2]), quadPath);
+    [[0.32, 0.52, 900], [0.57, 0.78, 1200]].do({ |c|
+        if((zc.value(snd, c[0], c[1]) - c[2]).abs > 40, {
+            fail.value("Stem pad at " ++ c[0] ++ " s should play " ++ c[2] ++ " Hz, got " ++ zc.value(snd, c[0], c[1])) });
+    });
+
+    // 18. Velocity gain applies to the pad region only. Sync: R0 at half
+    //     gain until the boundary at 0.75 s, then R1 at full level.
+    padg = { |t, span, g, timing = 0| [[t, [\n_set, 1001, \jumpStart, span[0], \jumpEnd, span[1], \jumpGain, g,
+        \padTiming, timing, \t_jump, 1]]] };
+    snd = render.value("padgainsync", q, [\samplePlayback, 1, \sampleBeats, 0.5], padg.(0.6125, q[0], 0.5), quadPath);
+    full = render.value("padgainsyncref", q, [\samplePlayback, 1, \sampleBeats, 0.5], padg.(0.6125, q[0], 1), quadPath);
+    if((rms.value(snd, 0.63, 0.74) / rms.value(full, 0.63, 0.74) - 0.5).abs > 0.03, {
+        fail.value("the pad region plays at its gain: " ++ (rms.value(snd, 0.63, 0.74) / rms.value(full, 0.63, 0.74))) });
+    if((rms.value(snd, 0.77, 0.99) / rms.value(full, 0.77, 0.99) - 1).abs > 0.03, {
+        fail.value("after the pad region the level is back to normal") });
+    //     Free: R1 from 0.3 s at half gain until its end (0.55 s), then R2 at full.
+    snd = render.value("padgainfree", q, [\samplePlayback, 0], padg.(0.3, q[1], 0.5), quadPath);
+    full = render.value("padgainfreeref", q, [\samplePlayback, 0], padg.(0.3, q[1], 1), quadPath);
+    if((rms.value(snd, 0.32, 0.52) / rms.value(full, 0.32, 0.52) - 0.5).abs > 0.03, { fail.value("Free plays the pad region at its gain") });
+    if((rms.value(snd, 0.58, 0.78) / rms.value(full, 0.58, 0.78) - 1).abs > 0.03, {
+        fail.value("Free is back to normal after the pad region: " ++ (rms.value(snd, 0.58, 0.78) / rms.value(full, 0.58, 0.78))) });
+
+    // 19. Next-boundary timing. Sync and Retrigger: a hit at 0.6125 s lets R2
+    //     finish; R0 plays from the boundary at 0.75 s, then R1.
+    [[\padnextsync, 1], [\padnextretrig, 2]].do({ |m|
+        snd = render.value(m[0], q, [\samplePlayback, m[1], \sampleBeats, 0.5], padg.(0.6125, q[0], 1, 1), quadPath);
+        [[0.62, 0.74, 900], [0.77, 0.99, 300], [1.02, 1.24, 600]].do({ |c|
+            if((zc.value(snd, c[0], c[1]) - c[2]).abs > 40, {
+                fail.value(m[0] ++ " at " ++ c[0] ++ " s should play " ++ c[2] ++ " Hz, got " ++ zc.value(snd, c[0], c[1])) });
+        });
+        steady = jump.value(snd, 0.52, 0.6);
+        if(jump.value(snd, 0.6, 0.74) > (steady * 1.5), { fail.value(m[0] ++ ": a waiting hit must not touch R2") });
+    });
+    //     Free (loop 0-1 s from 0.01 s): a hit at 0.3 s for R3 waits for the
+    //     wrap at 1.01 s, then plays R3 instead of R0, then wraps to R0.
+    snd = render.value("padnextfree", q, [\samplePlayback, 0], padg.(0.3, q[3], 1, 1), quadPath);
+    [[0.52, 0.74, 900], [1.03, 1.24, 1200], [1.3, 1.45, 300]].do({ |c|
+        if((zc.value(snd, c[0], c[1]) - c[2]).abs > 40, {
+            fail.value("Free next-boundary pad at " ++ c[0] ++ " s should play " ++ c[2] ++ " Hz, got " ++ zc.value(snd, c[0], c[1])) });
+    });
+    //     Stem has no boundary: it jumps at once.
+    snd = render.value("padnextstem", [], [\samplePlayback, 3], padg.(0.3, q[2], 1, 1), quadPath);
+    if((zc.value(snd, 0.32, 0.52) - 900).abs > 40, { fail.value("Stem jumps at once with next-boundary timing") });
 
     "ERRONEUS_REGION_RENDER_OK".postln;
 }, { |e| e.errorString.postln; "ERROR: region render test failed".postln; });

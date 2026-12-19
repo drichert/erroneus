@@ -21,7 +21,8 @@
 //                  normalized position (setNormalized). pickup: \catch (the
 //                  map's default) or \jump, see below.
 //   command, args  a dispatcher command, run when the control is pressed
-//                  (value above 0); releases are ignored
+//                  (value above 0); releases are ignored. velocity: true
+//                  appends the press value as 0-1 to args (pads)
 //   action, args   a named adapter action (~erroneusMidiActions), run on press
 //
 // Pickup. Knobs and faders send absolute positions and remember their own, so
@@ -79,6 +80,14 @@
     b.add((msg: \cc, chan: 0, num: switches[4], action: \toggleMute, args: [\selected], label: "S5"));
     b.add((msg: \cc, chan: 0, num: switches[5], command: \resetTrack, args: [\selected], label: "S6"));
     b.add((msg: \cc, chan: 0, num: switches[7], command: \panic, args: [], label: "S8"));
+    // Pads: bank = track (A track 1 ... D track 4), pad N plays the track's
+    // Nth region, at a gain from its velocity.
+    4.do({ |t|
+        16.do({ |i|
+            b.add((msg: \note, chan: 0, num: 36 + (t * 16) + i, command: \pad, args: [t, i], velocity: true,
+                label: "Pad " ++ "ABCD"[t] ++ (i + 1)));
+        });
+    });
     // Transport (MMC): play resumes the clock, stop pauses it (a second stop
     // goes to bar 1), rewind goes to bar 1.
     b.add((msg: \mmc, num: 2, action: \play, label: "Play"));
@@ -237,10 +246,13 @@
     });
 };
 
-~erroneusMidiPress = { |b|
+~erroneusMidiPress = { |b, value|
     var source = ~erroneusMidiSource;
     case
-    { b[\command].notNil } { ~erroneusDispatch.value(b[\command], b[\args] ? [], source) }
+    { b[\command].notNil } {
+        ~erroneusDispatch.value(b[\command],
+            (b[\args] ? []) ++ if(b[\velocity] == true, { [(value ? 127) / 127] }, { [] }), source)
+    }
     { b[\action].notNil } {
         var f = ~erroneusMidiActions[b[\action]];
         if(f.isNil, { ("Unknown MIDI action " ++ b[\action]).warn }, { f.valueArray((b[\args] ? []) ++ [source]) })
@@ -256,7 +268,7 @@
         try({
             case
             { b[\param].notNil } { if(value.isNumber, { ~erroneusMidiMove.value(b, (value / 127).clip(0, 1)) }) }
-            { msg == \mmc or: { value.isNumber and: { value > 0 } } } { ~erroneusMidiPress.value(b) };
+            { msg == \mmc or: { value.isNumber and: { value > 0 } } } { ~erroneusMidiPress.value(b, value) };
         }, { |e|
             ("MIDI " ++ (b[\label] ? msg) ++ " failed: " ++ e.errorString.replace("ERROR: ", "")).warn;
         });

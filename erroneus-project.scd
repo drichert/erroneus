@@ -321,7 +321,8 @@
             rate: ~erroneusProjFloat.value(get.(playback, \rate), 1.0, -2, 2),
             fadeInMs: ~erroneusProjFloat.value(get.(playback, \fadeInMs), 2.0, 0, 50),
             fadeOutMs: ~erroneusProjFloat.value(get.(playback, \fadeOutMs), 2.0, 0, 50),
-            snapToOnsets: ~erroneusProjBool.value(get.(playback, \snapToOnsets), false)
+            snapToOnsets: ~erroneusProjBool.value(get.(playback, \snapToOnsets), false),
+            padTiming: ~erroneusProjInt.value(get.(playback, \padTiming), 0, 0, 1)
         ),
         // Onset edits and sequences describe a particular file.
         onsets: if(sample.notNil, {
@@ -468,7 +469,8 @@
                     rate: (~erroneusDirectRates !? { |a| a[t] }) ? 1,
                     fadeInMs: (~erroneusEdgeFades !? { |a| a[t][0] }) ? 2,
                     fadeOutMs: (~erroneusEdgeFades !? { |a| a[t][1] }) ? 2,
-                    snapToOnsets: (~erroneusSnapOnsets !? { |a| a[t] }) ? false
+                    snapToOnsets: (~erroneusSnapOnsets !? { |a| a[t] }) ? false,
+                    padTiming: (~erroneusPadTimings !? { |a| a[t] }) ? 0
                 ),
                 // An analysis still running when saving keeps its defaults.
                 onsets: entry !? {
@@ -595,6 +597,7 @@
     ~erroneusSetDirectRate.value(t, pb[\rate]);
     ~erroneusSetEdgeFade.value(t, pb[\fadeInMs], pb[\fadeOutMs]);
     ~erroneusSetSnapOnsets.value(t, pb[\snapToOnsets]);
+    ~erroneusSetPadTiming.value(t, pb[\padTiming]);
 };
 
 // ---- Save and load -----------------------------------------------------------------------
