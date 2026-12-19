@@ -193,49 +193,47 @@ try({
     // R0-R3 selected; a stand-in synth records the jumps.
     {
         var jumps = List.new, gainAt = { |v| ~erroneusPadVelocityGain.value(v / 127) };
+        var jumpTo = { |s, e, g| [\jumpStart, s, \jumpEnd, e, \jumpGain, g, \t_jump, 1] };
         ~erroneusTracks = Array.fill(4, { IdentityDictionary(know: true).put(\set, { |self ...args| jumps.add(args) }) });
-        ~erroneusHitGains = Array.fill(4, 1);
         entry[\selected] = [0, 1, 2, 3];
         heard.clear;
-        // Bank C pad 2 (note 69): track 3's second selected region, R1.
+        // Bank C pad 2 (note 69): track 3's second selected region, R1, at full gain.
         if(~erroneusMidiHandle.value(\note, 0, 69, 127).not, { fail.("pad C2 is bound") });
-        if(jumps.last != [\jumpStart, 100, \jumpEnd, 200, \t_jump, 1], { fail.("pad C2 jumps to R1: " ++ jumps.last) });
+        if(jumps.last != jumpTo.(100, 200, 1), { fail.("pad C2 jumps to R1 at full gain: " ++ jumps.last) });
         if(near.(~erroneusGet.value(\position, 2), 0.1).not, { fail.("a pad moves Position to the region start") });
-        if(~erroneusGet.value(\hitGain, 2) != 1, { fail.("full velocity plays at Level") });
-        if(heard.any({ |h| h == [\hitGain, 2, 1, \mpd32] }).not or: { heard.any({ |h| h[0] == \position and: { h[3] == \mpd32 } }).not }, {
-            fail.("a pad hit is announced with the source \\mpd32") });
-        // Softer hits are quieter, down to the velocity range; Level is untouched.
+        if(heard.any({ |h| h[0] == \position and: { h[3] == \mpd32 } }).not, { fail.("a pad hit is announced with the source \\mpd32") });
+        // A soft hit plays its region quieter, down to the velocity range; Level is untouched.
         {
             var level = ~erroneusGet.value(\amp, 2);
             ~erroneusMidiHandle.value(\note, 0, 68, 1);
-            if(near.(~erroneusGet.value(\hitGain, 2), gainAt.(1)).not
-                or: { near.(gainAt.(1).ampdb, ~erroneusPadVelocityRangeDb.neg, 0.3).not }, {
-                fail.("the softest hit is about the velocity range below full: " ++ ~erroneusGet.value(\hitGain, 2)) });
+            if(jumps.last[0..3] != [\jumpStart, 0, \jumpEnd, 100] or: { near.(jumps.last[5], gainAt.(1)).not }, {
+                fail.("pad C1 jumps to R0 at the velocity's gain: " ++ jumps.last) });
+            if(near.(gainAt.(1).ampdb, ~erroneusPadVelocityRangeDb.neg, 0.3).not, {
+                fail.("the softest hit is about the velocity range below full") });
             if(~erroneusGet.value(\amp, 2) != level, { fail.("a pad hit leaves Level alone") });
-            if(jumps.last != [\jumpStart, 0, \jumpEnd, 100, \t_jump, 1], { fail.("pad C1 jumps to R0") });
         }.value;
-        // A note off (velocity 0) does nothing; the hit gain holds.
+        // A note off (velocity 0) does nothing.
         jumps.clear;
         ~erroneusMidiHandle.value(\note, 0, 68, 0);
-        if(jumps.notEmpty or: { near.(~erroneusGet.value(\hitGain, 2), gainAt.(1)).not }, { fail.("a release does nothing") });
+        if(jumps.notEmpty, { fail.("a release does nothing") });
         // Pad 5 with four regions selected has no region: nothing happens.
         ~erroneusMidiHandle.value(\note, 0, 72, 100);
-        if(jumps.notEmpty or: { near.(~erroneusGet.value(\hitGain, 2), gainAt.(1)).not }, {
-            fail.("a pad past the selected regions does nothing") });
+        if(jumps.notEmpty, { fail.("a pad past the selected regions does nothing") });
         // With nothing selected, pad N is the file's Nth region.
         entry[\selected] = [];
-        ~erroneusMidiHandle.value(\note, 0, 72, 100);
-        if(jumps.last != [\jumpStart, 400, \jumpEnd, 500, \t_jump, 1], { fail.("pad C5 jumps to the file's R4: " ++ jumps.last) });
+        ~erroneusMidiHandle.value(\note, 0, 72, 127);
+        if(jumps.last != jumpTo.(400, 500, 1), { fail.("pad C5 jumps to the file's R4: " ++ jumps.last) });
         // A track without a ready waveform has no pad regions.
         jumps.clear;
         ~erroneusMidiHandle.value(\note, 0, 36, 100);
-        if(jumps.notEmpty or: { ~erroneusGet.value(\hitGain, 0) != 1 }, { fail.("a pad on a track without regions does nothing") });
-        // Reset track returns the hit gain to 1.
-        ~erroneusDispatch.value(\resetTrack, [2], \test);
-        if(~erroneusGet.value(\hitGain, 2) != 1, { fail.("reset track restores the hit gain") });
+        if(jumps.notEmpty, { fail.("a pad on a track without regions does nothing") });
         // The command checks its arguments.
         if(~erroneusDispatch.value(\pad, [2, 16, 1], \test) or: { ~erroneusDispatch.value(\pad, [5, 0, 1], \test) }, {
             fail.("pads 0-15 on tracks 0-3 only") });
+        // Pad timing is a track parameter: now (0) or next boundary (1).
+        ~erroneusPadTimings = Array.fill(4, 0);
+        if(~erroneusDispatch.value(\set, [2, \padTiming, 1], \test).not or: { ~erroneusGet.value(\padTiming, 2) != 1 }
+            or: { jumps.last != [\padTiming, 1] }, { fail.("pad timing is set per track") });
         ~erroneusTracks = Array.fill(4, nil);
     }.value;
 

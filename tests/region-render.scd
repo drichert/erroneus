@@ -3,7 +3,7 @@
 // beat is 0.5 s. The strip's limiter delays output by 2 x 10 ms lookahead.
 (
 var rate = 48000, lat = 0.02, fail = { |m| Error(m).throw };
-var pad, dir, wavPath, quadPath, render, rms, zc, peak, jump, snd, a, b, hard, soft, joint, body, start, end, q, bank1, steady;
+var pad, padg, full, dir, wavPath, quadPath, render, rms, zc, peak, jump, snd, a, b, hard, soft, joint, body, start, end, q, bank1, steady;
 try({
     ~erroneusCompileOnly = true;
     thisProcess.interpreter.executeFile("erroneus-v0.scd");
@@ -39,7 +39,8 @@ try({
         outPath = dir +/+ ("erroneus-region-" ++ name ++ ".wav");
         score = Score([
             [0.0, [\d_recv, ~erroneusMakeClockDef.value.asBytes]],
-            [0.0, [\d_recv, ~erroneusMakeTrackDef.value.asBytes]],
+            [0.0, [\d_load, { // too large for one OSC message: load it from a file
+                ~erroneusMakeTrackDef.value.writeDefFile(dir); dir +/+ "erroneusTrack.scsyndef" }.value]],
             [0.0, [\d_recv, ~erroneusMakeTrackOutDef.value.asBytes]],
             [0.0, [\b_allocRead, 0, src ? wavPath]],
             [0.0, [\b_alloc, 1, 1024]],
@@ -270,10 +271,44 @@ try({
             fail.value("Stem pad at " ++ c[0] ++ " s should play " ++ c[2] ++ " Hz, got " ++ zc.value(snd, c[0], c[1])) });
     });
 
-    // 18. Hit gain multiplies the strip's level: 0.5 halves the output.
-    snd = render.value("hitgain", [a], [\samplePlayback, 0], [[1.0, [\n_set, 1002, \hitGain, 0.5]]]);
-    if((rms.value(snd, 1.1, 1.4) / rms.value(snd, 0.6, 0.9) - 0.5).abs > 0.03, {
-        fail.value("hit gain 0.5 should halve the level: " ++ (rms.value(snd, 1.1, 1.4) / rms.value(snd, 0.6, 0.9))) });
+    // 18. Velocity gain applies to the pad region only. Sync: R0 at half
+    //     gain until the boundary at 0.75 s, then R1 at full level.
+    padg = { |t, span, g, timing = 0| [[t, [\n_set, 1001, \jumpStart, span[0], \jumpEnd, span[1], \jumpGain, g,
+        \padTiming, timing, \t_jump, 1]]] };
+    snd = render.value("padgainsync", q, [\samplePlayback, 1, \sampleBeats, 0.5], padg.(0.6125, q[0], 0.5), quadPath);
+    full = render.value("padgainsyncref", q, [\samplePlayback, 1, \sampleBeats, 0.5], padg.(0.6125, q[0], 1), quadPath);
+    if((rms.value(snd, 0.63, 0.74) / rms.value(full, 0.63, 0.74) - 0.5).abs > 0.03, {
+        fail.value("the pad region plays at its gain: " ++ (rms.value(snd, 0.63, 0.74) / rms.value(full, 0.63, 0.74))) });
+    if((rms.value(snd, 0.77, 0.99) / rms.value(full, 0.77, 0.99) - 1).abs > 0.03, {
+        fail.value("after the pad region the level is back to normal") });
+    //     Free: R1 from 0.3 s at half gain until its end (0.55 s), then R2 at full.
+    snd = render.value("padgainfree", q, [\samplePlayback, 0], padg.(0.3, q[1], 0.5), quadPath);
+    full = render.value("padgainfreeref", q, [\samplePlayback, 0], padg.(0.3, q[1], 1), quadPath);
+    if((rms.value(snd, 0.32, 0.52) / rms.value(full, 0.32, 0.52) - 0.5).abs > 0.03, { fail.value("Free plays the pad region at its gain") });
+    if((rms.value(snd, 0.58, 0.78) / rms.value(full, 0.58, 0.78) - 1).abs > 0.03, {
+        fail.value("Free is back to normal after the pad region: " ++ (rms.value(snd, 0.58, 0.78) / rms.value(full, 0.58, 0.78))) });
+
+    // 19. Next-boundary timing. Sync and Retrigger: a hit at 0.6125 s lets R2
+    //     finish; R0 plays from the boundary at 0.75 s, then R1.
+    [[\padnextsync, 1], [\padnextretrig, 2]].do({ |m|
+        snd = render.value(m[0], q, [\samplePlayback, m[1], \sampleBeats, 0.5], padg.(0.6125, q[0], 1, 1), quadPath);
+        [[0.62, 0.74, 900], [0.77, 0.99, 300], [1.02, 1.24, 600]].do({ |c|
+            if((zc.value(snd, c[0], c[1]) - c[2]).abs > 40, {
+                fail.value(m[0] ++ " at " ++ c[0] ++ " s should play " ++ c[2] ++ " Hz, got " ++ zc.value(snd, c[0], c[1])) });
+        });
+        steady = jump.value(snd, 0.52, 0.6);
+        if(jump.value(snd, 0.6, 0.74) > (steady * 1.5), { fail.value(m[0] ++ ": a waiting hit must not touch R2") });
+    });
+    //     Free (loop 0-1 s from 0.01 s): a hit at 0.3 s for R3 waits for the
+    //     wrap at 1.01 s, then plays R3 instead of R0, then wraps to R0.
+    snd = render.value("padnextfree", q, [\samplePlayback, 0], padg.(0.3, q[3], 1, 1), quadPath);
+    [[0.52, 0.74, 900], [1.03, 1.24, 1200], [1.3, 1.45, 300]].do({ |c|
+        if((zc.value(snd, c[0], c[1]) - c[2]).abs > 40, {
+            fail.value("Free next-boundary pad at " ++ c[0] ++ " s should play " ++ c[2] ++ " Hz, got " ++ zc.value(snd, c[0], c[1])) });
+    });
+    //     Stem has no boundary: it jumps at once.
+    snd = render.value("padnextstem", [], [\samplePlayback, 3], padg.(0.3, q[2], 1, 1), quadPath);
+    if((zc.value(snd, 0.32, 0.52) - 900).abs > 40, { fail.value("Stem jumps at once with next-boundary timing") });
 
     "ERRONEUS_REGION_RENDER_OK".postln;
 }, { |e| e.errorString.postln; "ERROR: region render test failed".postln; });

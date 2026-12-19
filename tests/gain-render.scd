@@ -28,7 +28,8 @@ try({
 
     events = List[
         [0.0, [\d_recv, ~erroneusMakeClockDef.value.asBytes]],
-        [0.0, [\d_recv, ~erroneusMakeTrackDef.value.asBytes]],
+        [0.0, [\d_load, { // too large for one OSC message: load it from a file
+                ~erroneusMakeTrackDef.value.writeDefFile(dir); dir +/+ "erroneusTrack.scsyndef" }.value]],
         [0.0, [\d_recv, ~erroneusMakeTrackOutDef.value.asBytes]],
         [0.0, [\d_recv, ~erroneusInsertModule.value(\filter, \multimode)[\makeDef].value.asBytes]],
         [0.0, [\d_recv, ~erroneusInsertModule.value(\eq, \eq550)[\makeDef].value.asBytes]],

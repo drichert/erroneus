@@ -176,6 +176,7 @@ thisProcess.interpreter.executeFile("erroneus-project.scd");
         ~erroneusDirectRates = [-0.5, 1, 1, 1];
         ~erroneusEdgeFades = [[10, 20], [2, 2], [2, 2], [2, 2]];
         ~erroneusSnapOnsets = [true, false, false, false];
+        ~erroneusPadTimings = [1, 0, 0, 0];
         ~erroneusSetTempo.value(133.5);
         ~erroneusClockRunning = 0;
         ~erroneusMetronomeLevel = 0.07;
@@ -285,6 +286,7 @@ thisProcess.interpreter.executeFile("erroneus-project.scd");
                 ~erroneusSetDirectRate.value(0, 1);
                 ~erroneusSetEdgeFade.value(0, 2, 2);
                 ~erroneusSnapOnsets[0] = false;
+                ~erroneusSetPadTiming.value(0, 0);
                 entry[\sensitivity] = 0.2;
                 ~erroneusWaveformRecompute.value(entry);
                 entry[\added] = []; entry[\removed] = []; entry[\moves] = [];
@@ -315,7 +317,8 @@ thisProcess.interpreter.executeFile("erroneus-project.scd");
                             fail.("filter not restored: " ++ ~erroneusInsertStates[\filter][1]) });
                         if(~erroneusTrackMutes != [0, 1, 0, 0] or: { ~erroneusTrackDivisions[0] != 4 }, { fail.("mute/grain sync not restored") });
                         if(~erroneusPlaybackModes[0] != 4 or: { ~erroneusPlaybackBeats[0] != 8 } or: { ~erroneusDirectRates[0] != -0.5 }
-                            or: { ~erroneusEdgeFades[0] != [10, 20] } or: { ~erroneusSnapOnsets[0].not }, { fail.("playback not restored") });
+                            or: { ~erroneusEdgeFades[0] != [10, 20] } or: { ~erroneusSnapOnsets[0].not }
+                            or: { ~erroneusPadTimings != [1, 0, 0, 0] }, { fail.("playback not restored") });
                         if(~erroneusWaveforms[0] !== entry, { fail.("a kept sample must keep its analysis") });
                         if(entry[\sensitivity] != 0.7 or: { entry[\onsets] != before[\onsets] } or: { entry[\selected] != before[\selected] }, {
                             fail.("onsets/selection not restored") });

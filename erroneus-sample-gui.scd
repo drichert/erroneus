@@ -394,6 +394,9 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                     ~erroneusSampleFadeLabels[index][k].string_(~erroneusFadeLabel.value(ms));
                 });
             });
+            if(~erroneusPadTimings.notNil and: { ~erroneusSamplePadTimingMenus.notNil }, {
+                ~erroneusSamplePadTimingMenus[index] !? { |m| m.value_(~erroneusPadTimings[index]) };
+            });
         });
     });
 };
@@ -426,6 +429,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             ~erroneusSampleBeatMenus = Array.newClear(4);
             ~erroneusSampleSnapButtons = Array.newClear(4);
             ~erroneusSampleRateSliders = Array.newClear(4);
+            ~erroneusSamplePadTimingMenus = Array.newClear(4);
             ~erroneusSampleRateLabels = Array.newClear(4);
             ~erroneusSampleFadeSliders = Array.fill(4, { Array.newClear(2) });
             ~erroneusSampleFadeLabels = Array.fill(4, { Array.newClear(2) });
@@ -572,9 +576,9 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 // shortcuts for forward and reverse at native speed, and the
                 // region edge fades. Selected regions set what plays.
                 StaticText(window, Rect(92, y + 64, 36, 24)).string_("Rate");
-                ~erroneusSampleRateLabels[index] = StaticText(window, Rect(374, y + 64, 48, 24))
+                ~erroneusSampleRateLabels[index] = StaticText(window, Rect(314, y + 64, 48, 24))
                     .string_(~erroneusRateLabel.value(1)).font_(Font.default.copy.size_(11));
-                ~erroneusSampleRateSliders[index] = Slider(window, Rect(130, y + 67, 240, 18))
+                ~erroneusSampleRateSliders[index] = Slider(window, Rect(130, y + 67, 180, 18))
                     .value_(~erroneusRateSpec.unmap(1))
                     .toolTip_("Direct playback rate, -2 to 2; negative plays the region backwards")
                     .action_({ |slider|
@@ -583,13 +587,18 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                         ~erroneusSampleSet.value(index, \directRate, rate);
                     });
                 [["1", 1, "Forward at native speed"], ["-1", -1, "Reverse at native speed"]].do({ |spec, k|
-                    Button(window, Rect(424 + (k * 34), y + 64, 30, 24))
+                    Button(window, Rect(362 + (k * 34), y + 64, 30, 24))
                         .states_([[spec[0]]])
                         .toolTip_(spec[2])
                         .action_({
                             ~erroneusSampleRateSliders[index].valueAction_(~erroneusRateSpec.unmap(spec[1]));
                         });
                 });
+                // When a pad hit jumps (#15).
+                ~erroneusSamplePadTimingMenus[index] = PopUpMenu(window, Rect(432, y + 64, 80, 24))
+                    .items_(["Pad: now", "Pad: next"])
+                    .toolTip_("Pad hits jump at once, or at the next boundary (loop; the wrap in Free)")
+                    .action_({ |menu| ~erroneusSampleSet.value(index, \padTiming, menu.value) });
                 // Fade in / fade out sliders, 0-50 ms (0 = hard cut).
                 [["Fade in", 516, "Fade in at the start of each region as heard (0 = hard cut)"],
                  ["Fade out", 730, "Fade out at the end of each region as heard (0 = hard cut)"]].do({ |spec, k|
@@ -732,6 +741,7 @@ if(~erroneusSeqNew.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                 ~erroneusSampleBeatMenus = nil;
                 ~erroneusSampleSnapButtons = nil;
                 ~erroneusSampleRateSliders = nil;
+                ~erroneusSamplePadTimingMenus = nil;
                 ~erroneusSampleRateLabels = nil;
                 ~erroneusSampleFadeSliders = nil;
                 ~erroneusSampleFadeLabels = nil;
