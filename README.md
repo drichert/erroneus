@@ -234,7 +234,7 @@ With an Akai MPD32 connected over USB and its preset 1 set to "Erroneus" (see `M
 |---|---|
 | Faders 1, 3, 5, 7 | Level of tracks 1–4 (−60 to 0 dB, like the on-screen fader; bottom is silent) |
 | Faders 2, 4, 6, 8 | Selection morph of tracks 1–4 |
-| Knobs 1–8 | Selected track: Grains/sec, Grain length, Grain pitch, Position, Scan Hz, Position drift, Resonator Hz, Ring decay |
+| Knobs 1–8 | Selected track: Grains/sec, Grain length, Grain pitch, Position, Scan Hz, Position drift, filter Cutoff, filter Res. While the track's Grain sync is a division, knob 1 picks the division (1/4 to 1/64) instead of Grains/sec, which synced grains ignore; Free is set in the Grain sync menu. |
 | Knobs 1–8, bank B | Selected track: filter Cutoff, filter Res, Mod 1 rate, Mod 1 depth, Mod 2 rate, Mod 2 depth, Env 1 depth; knob 8 the metronome |
 | Pads, banks A–D | Tracks 1–4: pad N jumps to the track's Nth region and keeps playing; velocity sets that region's level |
 | S1–S4 | Select track 1–4 |

@@ -121,6 +121,38 @@ try({
         if(near.(~erroneusGet.value(\amp, 0), ~erroneusLevelAmp.value(90 / 127)).not, { fail.("fixed-track faders stay caught") });
     }.value;
 
+    // Knob A1 sets the grain division while the selected track's grains are
+    // synced (density does nothing then), and density again when they are free.
+    {
+        var setDiv = ~erroneusSetTrackDivision, sel = ~erroneusGet.value(\selectedTrack), d;
+        // Placeholder for the engine-side setter, which needs a running track.
+        ~erroneusSetTrackDivision = { |t, v|
+            ~erroneusTrackDivisions[t] = v;
+            ~erroneusNotifyChange.value(\grainDivision, t, v);
+        };
+        ~erroneusDispatch.value(\selectTrack, [1], \keyboard);
+        ~erroneusDispatch.value(\set, [1, \grainDivision, 4], \mainPanel);
+        d = ~erroneusGet.value(\density, 1);
+        // 1/16 is the middle of 1/4 ... 1/64, so the knob catches at 64.
+        cc.(3, 64);
+        cc.(3, 127);
+        if(~erroneusGet.value(\grainDivision, 1) != 16, { fail.("knob A1 sets the grain division when synced") });
+        if(~erroneusGet.value(\density, 1) != d, { fail.("density is left alone when synced") });
+        if(heard.last[3] != \mpd32, { fail.("the division change carries the MIDI source") });
+        cc.(3, 0);
+        if(~erroneusGet.value(\grainDivision, 1) != 1, { fail.("the bottom of knob A1 is 1/4, not Free") });
+        // Switching to Free elsewhere releases the knob; it then picks up density.
+        // (Density sits higher than 20 / 127; moving to 20 does not cross it.)
+        ~erroneusDispatch.value(\set, [1, \grainDivision, 0], \mainPanel);
+        cc.(3, 20);
+        if(~erroneusGet.value(\grainDivision, 1) != 0 or: { ~erroneusGet.value(\density, 1) != d }, {
+            fail.("after switching to Free the knob waits to pick up density") });
+        cc.(3, 127);
+        if(near.(~erroneusGetNormalized.value(\density, 1), 1).not, { fail.("then crossing density catches it") });
+        ~erroneusSetTrackDivision = setDiv;
+        ~erroneusDispatch.value(\selectTrack, [sel], \keyboard);
+    }.value;
+
     // Jump bindings apply at once.
     ~erroneusMidiMaps[\jumpTest] = (pickup: \jump, bindings: [(msg: \cc, chan: nil, num: 90, param: \drive, track: 1)]);
     ~erroneusMidiUse.value(\jumpTest);
