@@ -30,6 +30,23 @@ Preset 1 is preset 21 (the generic factory preset) with only the slot, the name 
 | Transport (also) | Realtime Start / Stop, Song Position 0 | Play sends Start, stop sends Stop, a second stop sends Song Position 0 |
 | Clock | none | |
 
+## Performance map
+
+The adapter (`erroneus-midi.scd`, see ARCHITECTURE.md) maps the Erroneus preset as follows; the map is provisional until playtested, and the user-facing table is in README.md.
+
+| Controls | CC | Target |
+|---|---|---|
+| Faders 1, 3, 5, 7 (bank A) | 20, 22, 24, 26 | Level, tracks 1–4 |
+| Faders 2, 4, 6, 8 (bank A) | 21, 23, 25, 27 | Selection morph, tracks 1–4 |
+| Knobs, bank A | 3, 9, 14–19 | Selected track: density, grain length, pitch, position, scan Hz, drift, resonator Hz, ring decay |
+| Knobs, bank B | 52–55, 57–60 | Selected track: filter cutoff, filter res, mod 1 rate/depth, mod 2 rate/depth, env 1 depth; metronome |
+| Pads, banks A–D | Notes 36–99 | Tracks 1–4, pads 1–16: jump to the track's Nth region; velocity sets its level |
+| S1–S4 (bank A) | 28–31 | Select track 1–4 |
+| S5, S6, S8 (bank A) | 35, 41, 47 | Mute selected (toggle), reset selected, panic |
+| Transport (MMC) | | Play: resume. Stop: pause, or bar 1 when paused. Rewind: bar 1 |
+
+Pad pressure (aftertouch), knob and fader bank C and switch banks B–C are unmapped.
+
 ## Behavior that matters for the adapter
 
 - **Knobs send absolute values and remember their own position.** After a preset change or a GUI edit, a knob's next value can jump away from the software's current value, so pickup (soft takeover) is needed. This applies to faders as well.

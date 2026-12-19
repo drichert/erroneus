@@ -419,7 +419,12 @@
     }, { nil })
 };
 ~erroneusSetSelectionMorph = { |track, x|
-    ~erroneusSelectionSetApply.value(track, { |e| ~erroneusWaveformSetMorph.value(e, x) })
+    var changed = ~erroneusSelectionSetApply.value(track, { |e| ~erroneusWaveformSetMorph.value(e, x) });
+    // nil: no ready waveform, nothing was set.
+    if(changed.notNil and: { ~erroneusNotifyChange.notNil }, {
+        ~erroneusNotifyChange.value(\selectionMorph, track, ~erroneusWaveforms[track][\morph]);
+    });
+    changed
 };
 ~erroneusSetSelectionSlot = { |track, slot, id|
     ~erroneusSelectionSetApply.value(track, { |e| ~erroneusWaveformSetSlot.value(e, slot, id) })

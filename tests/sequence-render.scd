@@ -28,7 +28,8 @@ try({
         outPath = dir +/+ ("erroneus-seq-" ++ name ++ ".wav");
         score = Score([
             [0.0, [\d_recv, ~erroneusMakeClockDef.value.asBytes]],
-            [0.0, [\d_recv, ~erroneusMakeTrackDef.value.asBytes]],
+            [0.0, [\d_load, { // too large for one OSC message: load it from a file
+                ~erroneusMakeTrackDef.value.writeDefFile(dir); dir +/+ "erroneusTrack.scsyndef" }.value]],
             [0.0, [\d_recv, ~erroneusMakeTrackOutDef.value.asBytes]],
             [0.0, [\b_allocRead, 0, wavPath]],
             [0.0, [\b_alloc, 1, 1024]],

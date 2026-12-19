@@ -63,6 +63,18 @@ add.((key: \selectedTrack, scope: \global, label: "Selected track", kind: \stepp
         set: { |t, v| ~erroneusSetParam.value(t, p[\key], v) })));
 });
 
+// Level faders are linear in dB: position 0-1 is -60 to 0 dB, and the bottom
+// is silence. Panels and controllers use the same curve.
+~erroneusLevelPosition = { |amp|
+    amp.max(0.001).ampdb.linlin(-60, 0, 0, 1)
+};
+~erroneusLevelAmp = { |position|
+    if(position <= 0, { 0 }, { position.linlin(0, 1, -60, 0).dbamp })
+};
+reg[\amp].putAll((
+    toNormal: { |v| ~erroneusLevelPosition.value(v) },
+    fromNormal: { |n| ~erroneusLevelAmp.value(n) }));
+
 // Modulators: four per track.
 4.do({ |slot|
     var name = { |field| ~erroneusModParamName.value(slot, field) };
@@ -153,6 +165,18 @@ add.((key: \fadeOutMs, scope: \track, label: "Fade out", unit: "ms", lo: 0, hi: 
 
 add.((key: \snap, scope: \track, label: "Snap to onsets", kind: \toggle, default: 0,
     get: { |t| ~erroneusSnapOnsets[t].binaryValue }, set: { |t, v| ~erroneusSetSnapOnsets.value(t, v) }));
+// A/B selection morph (erroneus-waveform.scd). It belongs to the loaded file's
+// analysis: without a ready waveform it reads 0 and setting it does nothing.
+add.((key: \selectionMorph, scope: \track, label: "Selection morph", unit: "", lo: 0, hi: 1, warp: \lin, default: 0,
+    get: { |t|
+        ~erroneusWaveforms !? { |w| w[t] } !? { |e| if(e[\status] == \ready, { e[\morph] }) }
+    },
+    set: { |t, v| ~erroneusSetSelectionMorph !? { |f| f.value(t, v) } }));
+
+// When a pad hit jumps (#15): at once, or at the track's next boundary.
+add.((key: \padTiming, scope: \track, label: "Pad timing", kind: \stepped, steps: [0, 1],
+    names: ["Now", "Next boundary"], default: 0,
+    get: { |t| ~erroneusPadTimings !? { |a| a[t] } }, set: { |t, v| ~erroneusSetPadTiming.value(t, v) }));
 
 // Insert slots: the value is the current module id.
 ~erroneusInsertKinds.do({ |kind|
@@ -358,6 +382,37 @@ add.((key: \snap, scope: \track, label: "Snap to onsets", kind: \toggle, default
     }, { ("Choose track 0-3 to reset, not " ++ track).warn; false });
 };
 
+// Pads (#15). Velocity 0-1 becomes the pad region's gain in dB: the softest
+// hit is ~erroneusPadVelocityRangeDb below the hardest, which plays at Level.
+~erroneusPadVelocityRangeDb = ~erroneusPadVelocityRangeDb ? 24;
+~erroneusPadVelocityGain = { |velocity|
+    if(velocity <= 0, { 0 }, { velocity.clip(0, 1).linlin(0, 1, ~erroneusPadVelocityRangeDb.neg, 0).dbamp })
+};
+// A hit on pad 0-15 of a track: Position (the granular read point) moves to
+// the pad region's start at once, and direct playback jumps there, now or at
+// the next boundary (padTiming), playing that region at the velocity's gain
+// (erroneus-v0.scd: ~erroneusPadRegion, ~erroneusPadJump). A pad without a
+// region does nothing and answers false.
+~erroneusPadHit = { |track, pad, velocity|
+    var span, frames;
+    track = ~erroneusResolveTrack.value(track);
+    case
+    { ~erroneusValidTrackIndex.value(track).not } { ("Choose track 0-3 for a pad, not " ++ track).warn; false }
+    { pad.isInteger.not or: { pad < 0 } or: { pad >= ~erroneusPadCount } } {
+        ("Choose pad 0-" ++ (~erroneusPadCount - 1) ++ ", not " ++ pad).warn; false
+    }
+    { velocity.isNumber.not } { ("Invalid pad velocity " ++ velocity).warn; false }
+    {
+        span = ~erroneusPadRegion.value(track, pad);
+        if(span.isNil, { false }, {
+            frames = ~erroneusWaveforms[track][\frames].max(1);
+            ~erroneusSet.value(\position, track, span[0] / frames);
+            ~erroneusPadJump.value(track, span, ~erroneusPadVelocityGain.value(velocity));
+            true
+        })
+    }
+};
+
 ~erroneusCommands = (
     set: (args: [\track, \key, \value], doc: "Set a parameter",
         func: { |track, key, value| ~erroneusSet.value(key, track, value) }),
@@ -374,6 +429,8 @@ add.((key: \snap, scope: \track, label: "Snap to onsets", kind: \toggle, default
         func: { ~erroneusResetClock.value; ~erroneusClock.notNil }),
     resetTrack: (args: [\track], doc: "Main parameters, grain sync and inserts back to defaults",
         func: { |track| ~erroneusResetTrack.value(track) }),
+    pad: (args: [\track, \pad, \velocity], doc: "Hit a pad: jump to its region, played at a gain from velocity 0-1",
+        func: { |track, pad, velocity| ~erroneusPadHit.value(track, pad, velocity) }),
     panic: (args: [], doc: "Mute every track, stop sequencers and pause the clock",
         func: { ~erroneusPanic.value })
 );

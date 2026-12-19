@@ -457,7 +457,8 @@ if(~erroneusOpenMainGUI.isNil, {
             "ERRONEUS_MOD_GUI_SMOKE_OK".postln;
             ~erroneusModWindow.close;
             0.05.wait;
-            if(~erroneusStateClients.size != 0, {
+            // The MIDI adapter stays subscribed: it is not a window.
+            if(~erroneusStateClients.keys.reject(_ == \erroneusMidi).size != 0, {
                 Error("Closed windows must unsubscribe from changes: " ++ ~erroneusStateClients.keys).throw;
             });
             "ERRONEUS_GUI_SMOKE_OK".postln;

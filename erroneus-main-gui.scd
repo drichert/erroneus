@@ -255,7 +255,7 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
 
             window = Window(
                 ~erroneusMainTitle.value,
-                Rect(60, 45, masterX + 102, insertTop + ~erroneusMainInsertsHeight.value + 56)
+                Rect(60, 45, masterX + 102, insertTop + ~erroneusMainInsertsHeight.value + 76)
             );
             ~erroneusMainWindow = window;
 
@@ -426,6 +426,13 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
                     ++ "PANIC mutes every track, stops sequencers and pauses the clock; SILENCE ALL sets every level to zero.\n"
                     ++ ~erroneusKeyHelp ++ "."
                 );
+            // MIDI controller and the controls waiting for pickup.
+            ~erroneusMainMidiStatus = StaticText(window,
+                Rect(left, insertTop + ~erroneusMainInsertsHeight.value + 50, window.bounds.width - (left * 2), 20));
+            ~erroneusMidiStatusAction = { |text|
+                ~erroneusMainMidiStatus !? { |view| if(view.isClosed.not, { view.string_(text) }) }
+            };
+            ~erroneusMainMidiStatus.string_(~erroneusMidiStatusText !? { |f| f.value } ? "");
 
             // Follow every change, from this panel or anywhere else: at once
             // in the GUI thread, otherwise once per AppClock tick per value.
@@ -438,6 +445,9 @@ if(~erroneusLevelFader.isNil and: { thisProcess.nowExecutingPath.notNil }, {
             });
             window.onClose_({
                 ~erroneusUnsubscribe.value(\mainPanel);
+                ~erroneusMidiStatusAction = nil;
+                ~erroneusMidiStatusLast = nil;
+                ~erroneusMainMidiStatus = nil;
                 ~erroneusUnsubscribeMeters.value(\main);
                 ~erroneusMainMeters = nil;
                 ~erroneusMainMuteButtons = nil;
