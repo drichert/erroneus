@@ -40,11 +40,12 @@ The adapter (`erroneus-midi.scd`, see ARCHITECTURE.md) maps the Erroneus preset 
 | Faders 2, 4, 6, 8 (bank A) | 21, 23, 25, 27 | Selection morph, tracks 1–4 |
 | Knobs, bank A | 3, 9, 14–19 | Selected track: density, grain length, pitch, position, scan Hz, drift, resonator Hz, ring decay |
 | Knobs, bank B | 52–55, 57–60 | Selected track: filter cutoff, filter res, mod 1 rate/depth, mod 2 rate/depth, env 1 depth; metronome |
+| Pads, banks A–D | Notes 36–99 | Tracks 1–4, pads 1–16: jump to the track's Nth region; velocity sets the hit gain |
 | S1–S4 (bank A) | 28–31 | Select track 1–4 |
 | S5, S6, S8 (bank A) | 35, 41, 47 | Mute selected (toggle), reset selected, panic |
 | Transport (MMC) | | Play: resume. Stop: pause, or bar 1 when paused. Rewind: bar 1 |
 
-Pads, knob and fader bank C and switch banks B–C are unmapped.
+Pad pressure (aftertouch), knob and fader bank C and switch banks B–C are unmapped.
 
 ## Behavior that matters for the adapter
 

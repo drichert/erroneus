@@ -173,6 +173,11 @@ add.((key: \selectionMorph, scope: \track, label: "Selection morph", unit: "", l
     },
     set: { |t, v| ~erroneusSetSelectionMorph !? { |f| f.value(t, v) } }));
 
+// Pad hit gain (#15): set by each pad hit from its velocity, multiplied with
+// Level, held until the next hit.
+add.((key: \hitGain, scope: \track, label: "Hit gain", unit: "", lo: 0, hi: 1, warp: \lin, default: 1,
+    get: { |t| ~erroneusHitGains !? { |a| a[t] } }, set: { |t, v| ~erroneusSetHitGain.value(t, v) }));
+
 // Insert slots: the value is the current module id.
 ~erroneusInsertKinds.do({ |kind|
     add.((key: kind, scope: \track, label: ~erroneusInsertSlot.value(kind)[\label], kind: \choice,
@@ -365,7 +370,7 @@ add.((key: \selectionMorph, scope: \track, label: "Selection morph", unit: "", l
 };
 
 // Reset track: main parameters to their defaults, free grains, default
-// insert modules with default settings. Modulators, envelopes, mute and
+// insert modules with default settings, hit gain 1. Modulators, envelopes, mute and
 // playback are kept.
 ~erroneusResetTrack = { |track|
     track = ~erroneusResolveTrack.value(track);
@@ -373,8 +378,40 @@ add.((key: \selectionMorph, scope: \track, label: "Selection morph", unit: "", l
         ~erroneusParamKeys.do({ |key| ~erroneusSetParam.value(track, key, ~erroneusParamDefault.value(key, track)) });
         if(~erroneusTracks.notNil, { ~erroneusSetTrackDivision.value(track, 0) });
         ~erroneusInsertKinds.do({ |kind| ~erroneusResetInsert.value(kind, track) });
+        ~erroneusSetHitGain.value(track, 1);
         true
     }, { ("Choose track 0-3 to reset, not " ++ track).warn; false });
+};
+
+// Pads (#15). Velocity 0-1 becomes a gain in dB: the softest hit is
+// ~erroneusPadVelocityRangeDb below the hardest, which plays at Level.
+~erroneusPadVelocityRangeDb = ~erroneusPadVelocityRangeDb ? 24;
+~erroneusPadVelocityGain = { |velocity|
+    if(velocity <= 0, { 0 }, { velocity.clip(0, 1).linlin(0, 1, ~erroneusPadVelocityRangeDb.neg, 0).dbamp })
+};
+// A hit on pad 0-15 of a track: the hit gain follows the velocity, Position
+// (the granular read point) moves to the pad region's start and direct
+// playback jumps there (erroneus-v0.scd: ~erroneusPadRegion, ~erroneusPadJump).
+// A pad without a region does nothing and answers false.
+~erroneusPadHit = { |track, pad, velocity|
+    var span, frames;
+    track = ~erroneusResolveTrack.value(track);
+    case
+    { ~erroneusValidTrackIndex.value(track).not } { ("Choose track 0-3 for a pad, not " ++ track).warn; false }
+    { pad.isInteger.not or: { pad < 0 } or: { pad >= ~erroneusPadCount } } {
+        ("Choose pad 0-" ++ (~erroneusPadCount - 1) ++ ", not " ++ pad).warn; false
+    }
+    { velocity.isNumber.not } { ("Invalid pad velocity " ++ velocity).warn; false }
+    {
+        span = ~erroneusPadRegion.value(track, pad);
+        if(span.isNil, { false }, {
+            frames = ~erroneusWaveforms[track][\frames].max(1);
+            ~erroneusSet.value(\hitGain, track, ~erroneusPadVelocityGain.value(velocity));
+            ~erroneusSet.value(\position, track, span[0] / frames);
+            ~erroneusPadJump.value(track, span);
+            true
+        })
+    }
 };
 
 ~erroneusCommands = (
@@ -391,8 +428,10 @@ add.((key: \selectionMorph, scope: \track, label: "Selection morph", unit: "", l
         func: { |track| ~erroneusSet.value(\selectedTrack, nil, track) }),
     resetClock: (args: [], doc: "Move the clock to bar 1, beat 1",
         func: { ~erroneusResetClock.value; ~erroneusClock.notNil }),
-    resetTrack: (args: [\track], doc: "Main parameters, grain sync and inserts back to defaults",
+    resetTrack: (args: [\track], doc: "Main parameters, grain sync, inserts and hit gain back to defaults",
         func: { |track| ~erroneusResetTrack.value(track) }),
+    pad: (args: [\track, \pad, \velocity], doc: "Hit a pad: jump to its region, hit gain from velocity 0-1",
+        func: { |track, pad, velocity| ~erroneusPadHit.value(track, pad, velocity) }),
     panic: (args: [], doc: "Mute every track, stop sequencers and pause the clock",
         func: { ~erroneusPanic.value })
 );

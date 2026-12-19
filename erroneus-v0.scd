@@ -654,6 +654,40 @@
     });
 };
 
+// ---- Pads (#15) ----
+// A pad hit jumps a track to a region and keeps playing (the command is in
+// erroneus-control.scd). Pad N (0-15) plays the Nth selected region in file
+// order or, with nothing selected, the file's Nth region; a pad with no such
+// region does nothing. Pad assignments in the Samples window come later.
+~erroneusPadCount = 16;
+~erroneusPadRegion = { |track, pad|
+    var entry = ~erroneusWaveforms !? { |w| w[track] }, spans;
+    if(entry.notNil and: { entry[\status] == \ready } and: { pad.isInteger } and: { pad >= 0 }, {
+        spans = ~erroneusWaveformSelectedSpans.value(track).sort({ |a, b| a[0] <= b[0] });
+        if(spans.isEmpty, {
+            if(pad < ~erroneusWaveformRegionCount.value(entry), { ~erroneusWaveformRegion.value(entry, pad) })
+        }, { spans[pad] })
+    })
+};
+// Direct playback to the span's start (see the track SynthDef's pad jumps).
+~erroneusPadJump = { |track, span|
+    if(~erroneusSampleValidTrack.value(track) and: { span.notNil }, {
+        ~erroneusTracks[track].set(\jumpStart, span[0], \jumpEnd, span[1], \t_jump, 1);
+        true
+    }, { false })
+};
+// Hit gain: the last hit's velocity gain, 0-1, multiplied with Level on the
+// output strip and held until the next hit.
+~erroneusHitGains = Array.fill(4, 1);
+~erroneusSetHitGain = { |track, gain|
+    if(~erroneusValidTrackIndex.value(track) and: { gain.isNumber }, {
+        gain = gain.clip(0, 1);
+        ~erroneusHitGains[track] = gain;
+        ~erroneusTrackOuts !? { |a| a[track] !? { |strip| strip.set(\hitGain, gain) } };
+        ~erroneusNotifyChange.value(\hitGain, track, gain);
+    }, { "Choose track 0-3 and a hit gain of 0-1.".warn; });
+};
+
 // Onset table for drift snap: [0] ++ onsets as buffer fractions, ascending,
 // padded with 2 so IndexInBetween never sees a smaller value past the end.
 ~erroneusOnsetMax = 1024;
@@ -820,9 +854,10 @@
 // A track's output strip, after its EQ insert: level, safety limiter, meter
 // tap and mute. Reads the track's private stereo bus, writes the mix bus.
 ~erroneusMakeTrackOutDef = {
-    SynthDef(\erroneusTrackOut, { |in = 0, out = 0, voice = 0, amp = 0.25, mute = 0, meterEnabled = 0|
+    SynthDef(\erroneusTrackOut, { |in = 0, out = 0, voice = 0, amp = 0.25, hitGain = 1, mute = 0, meterEnabled = 0|
         var trackLevel, outputSignal;
-        trackLevel = Lag.kr(amp.clip(0, 1), 0.02);
+        // hitGain: the last pad hit's velocity gain (#15), on top of Level.
+        trackLevel = Lag.kr(amp.clip(0, 1), 0.02) * Lag.kr(hitGain.clip(0, 1), 0.005);
         outputSignal = Limiter.ar(LeakDC.ar(In.ar(in, 2) * trackLevel), 0.7);
         // Meter the post-fader signal even when the track is muted.
         ~erroneusMeterSignal.value(outputSignal, meterEnabled, voice);
@@ -859,6 +894,7 @@
          regionBuf = 0, regionCumBuf = 0, regionCount = 0, directRate = 1, fadeInMs = 2, fadeOutMs = 2,
          regionBuf1 = 0, regionCumBuf1 = 0, regionCount1 = 0, regionBank = 0,
          onsetBuf = 0, onsetCount = 0, driftSnap = 0,
+         jumpStart = 0, jumpEnd = 0, t_jump = 0,
          insertModBus = 0|
 
         var material, sampleDirect;
@@ -883,6 +919,8 @@
         var allTotal, allTarget, allIdx, allStart, allEnd, allFrame, allGain, joinedIn, joinedOut;
         var feedback, stepTrigger, bankTrigger, activeBank, regionTable, regionCumTable, activeCount;
         var nextFrom, nextIdx, currentStart, freeWrap, phaseK;
+        var jumpGo, jumpGoA, jumpPending, padMode, padActive, padStart, padEnd, padPhase, padIdx, padEdge, padDuck;
+        var normalStart, freeReset, freeJumped, stemReset, stemJumped, loopSecs, loopPhaseNow;
 
         // All four tracks read a single server-owned phase timeline.
         // Ordered clock node supplies current-block samples on these buses.
@@ -923,6 +961,26 @@
             feedback[1] + Impulse.kr(0), stepTrigger, stepTrigger, 0, stepTrigger
         ]);
         activeBank = Select.kr((samplePlayback - 3).abs < 0.5, [Latch.kr(regionBank, bankTrigger), regionBank]);
+        // Pad jumps (#15): t_jump moves direct playback to the start of the
+        // region jumpStart..jumpEnd (frames; its end, reversed). The sound
+        // playing fades out over fadeOutMs, then the jump happens (jumpGo)
+        // and the new position fades in over fadeInMs; 0 ms cuts out and in
+        // around a gap of about 3 ms. The output stays silent for the jump's
+        // own control block: the region bounds
+        // are control rate, and the audio-rate read position interpolates
+        // between the old and new bounds across that block. Free and Stem
+        // carry on from the new position. Sync, Retrigger and Sync All play
+        // the region from its start at the mode's speed until the next loop
+        // boundary, fading out before it (padActive); the rotation then
+        // continues with the region after it, through the feedback below.
+        jumpGo = TDelay.kr(t_jump, (fadeOutMs.clip(0, 50) * 0.001) + (2 * ControlDur.ir));
+        jumpPending = SetResetFF.kr(t_jump, jumpGo);
+        padStart = Latch.kr(jumpStart, jumpGo).clip(0, sampleFrames - 2);
+        padEnd = Latch.kr(jumpEnd, jumpGo).clip(padStart + 1, sampleFrames);
+        padMode = (((samplePlayback - 1).abs < 0.5) + ((samplePlayback - 2).abs < 0.5)
+            + ((samplePlayback - 4).abs < 0.5)).clip(0, 1);
+        padActive = SetResetFF.kr(jumpGo * padMode, (stepTrigger + Changed.kr(samplePlayback)).clip(0, 1));
+        jumpGoA = T2A.ar(jumpGo * padMode);
         regionTable = Select.kr(activeBank, [regionBuf, regionBuf1]);
         regionCumTable = Select.kr(activeBank, [regionCumBuf, regionCumBuf1]);
         activeCount = Select.kr(activeBank, [regionCount, regionCount1]);
@@ -938,14 +996,18 @@
         // After a mode change the latched region may lie past a newer table's end.
         regionIdx = regionIdx * (regionIdx < activeCount) * hasRegion;
         currentStart = BufRd.kr(1, regionTable, regionIdx * 2, 0, 1);
-        regionStart = Select.kr(hasRegion, [
+        normalStart = Select.kr(hasRegion, [
             startOffset.clip(0, 1) * sampleFrames,
             currentStart
         ]).clip(0, sampleFrames - 2);
-        regionEnd = Select.kr(hasRegion, [
-            sampleFrames,
-            BufRd.kr(1, regionTable, (regionIdx * 2) + 1, 0, 1)
-        ]).clip(regionStart + 1, sampleFrames);
+        regionStart = Select.kr(padActive, [normalStart, padStart]);
+        regionEnd = Select.kr(padActive, [
+            Select.kr(hasRegion, [
+                sampleFrames,
+                BufRd.kr(1, regionTable, (regionIdx * 2) + 1, 0, 1)
+            ]).clip(normalStart + 1, sampleFrames),
+            padEnd
+        ]);
         unionStart = Select.kr(hasRegion, [0, BufRd.kr(1, regionTable, 0, 0, 1)]).clip(0, sampleFrames - 2);
         unionEnd = Select.kr(hasRegion, [
             sampleFrames,
@@ -955,26 +1017,34 @@
         rate = directRate.clip(-2, 2);
         rate = Select.kr(rate.abs < 0.01, [rate, 0.01]);
         reverse = rate < 0;
+        // A pad jump restarts Free at the pad region's start, inside the loop span.
+        freeReset = (Changed.kr(unionStart) + Changed.kr(unionEnd) + Changed.kr(reverse)).clip(0, 1);
+        freeJumped = SetResetFF.kr(jumpGo, freeReset);
         samplePhase = Phasor.ar(
-            T2A.ar((Changed.kr(unionStart) + Changed.kr(unionEnd) + Changed.kr(reverse)).clip(0, 1)),
+            T2A.ar((freeReset + jumpGo).clip(0, 1)),
             BufRateScale.kr(activeBuf) * rate, unionStart, unionEnd,
-            Select.kr(reverse, [unionStart, unionEnd - 1])
+            Select.kr(freeJumped, [
+                Select.kr(reverse, [unionStart, unionEnd - 1]),
+                Select.kr(reverse, [padStart, padEnd - 1]).clip(unionStart, unionEnd - 1)
+            ])
         );
         // Free wraps (the position runs back) switch region tables.
         phaseK = A2K.kr(samplePhase);
         freeWrap = Select.kr(reverse, [HPZ1.kr(phaseK) < 0, HPZ1.kr(phaseK) > 0]);
-        LocalOut.kr([Select.kr(hasRegion, [-1, currentStart]), freeWrap]);
+        // A pad region counts as the region playing, so the rotation goes on after it.
+        LocalOut.kr([Select.kr(padActive, [Select.kr(hasRegion, [-1, currentStart]), padStart]), freeWrap]);
         // Tell the engine which table plays, so it never writes that one.
         SendReply.kr(Changed.kr(activeBank), '/erroneusRegionBank', [voice, activeBank]);
         // Full-file stem mode runs at native speed, independent of the clock's
         // 64-beat grid cycle. A shared reset starts all armed stems at frame 0;
         // transport pause holds their positions, with no truncated loop.
+        // A pad jump moves a stem to the pad region's start.
+        stemReset = (Changed.kr(activeBuf) + Changed.kr(samplePlayback)).clip(0, 1);
+        stemJumped = SetResetFF.kr(jumpGo, (stemReset + clockReset).clip(0, 1));
         stemFrame = Phasor.ar(
-            (clockSignals[2] + T2A.ar(
-                (Changed.kr(activeBuf) + Changed.kr(samplePlayback)).clip(0, 1)
-            )).clip(0, 1),
+            (clockSignals[2] + T2A.ar((stemReset + jumpGo).clip(0, 1))).clip(0, 1),
             BufRateScale.kr(activeBuf) * clockSignals[3], 0, sampleFrames,
-            startOffset.clip(0, 1) * sampleFrames
+            Select.kr(stemJumped, [startOffset.clip(0, 1) * sampleFrames, padStart])
         );
         // Every supported loop length divides the shared 64-beat phase.
         // Sync resamples the region to fill the loop; retrigger reads it at the
@@ -982,14 +1052,27 @@
         loopPhase = (clockSignals[4] / loopBeats).frac;
         loopTrigger = ((HPZ1.ar(loopPhase) < -0.1) + clockSignals[2]).clip(0, 1) * clockSignals[3];
         regionLen = regionEnd - regionStart;
-        syncedFrame = regionStart + (Select.ar(reverse, [loopPhase, 1 - loopPhase]) * regionLen);
+        loopSecs = loopBeats * 60 / bpm.clip(30, 300);
+        // A pad region starts its own pass at the jump and keeps the loop's
+        // speed; it pauses with the transport like the loop does.
+        padPhase = (loopPhase - Latch.ar(loopPhase, jumpGoA)).clip(0, 1);
+        loopPhaseNow = Select.ar(padActive, [loopPhase, padPhase]);
+        syncedFrame = regionStart + (Select.ar(reverse, [loopPhaseNow, 1 - loopPhaseNow]) * regionLen);
         // Sync All (#41): every region plays once per loop, back to back in
         // file order, each taking loop time in proportion to its length; the
         // whole sequence is resampled to fill the loop. regionCumBuf holds the
         // offsets of the regions laid end to end. Reverse runs the sequence
         // backwards. With no regions this is the same as Sync.
         allTotal = BufRd.kr(1, regionCumTable, activeCount.clip(0, 64), 0, 1).max(1);
-        allTarget = Select.ar(reverse, [loopPhase, 1 - loopPhase]) * allTotal;
+        // From a pad, the sequence runs on from the pad region's place in it.
+        padIdx = (IndexInBetween.kr(regionTable, padStart + 0.5).floor / 2).floor.clip(0, (activeCount - 1).max(0));
+        allTarget = Select.ar(padActive, [
+            Select.ar(reverse, [loopPhase, 1 - loopPhase]) * allTotal,
+            Select.ar(reverse, [
+                BufRd.kr(1, regionCumTable, padIdx, 0, 1) + (padPhase * allTotal),
+                (BufRd.kr(1, regionCumTable, padIdx + 1, 0, 1) - 1) - (padPhase * allTotal)
+            ]).wrap(0, allTotal)
+        ]);
         allIdx = IndexInBetween.ar(regionCumTable, allTarget).floor.clip(0, (activeCount - 1).max(0));
         allStart = BufRd.ar(1, regionTable, allIdx * 2, 0, 1);
         allEnd = BufRd.ar(1, regionTable, (allIdx * 2) + 1, 0, 1).max(allStart + 1);
@@ -999,15 +1082,15 @@
         // adjacent slices play through without a dip.
         joinedIn = (allIdx > 0.5) * ((BufRd.ar(1, regionTable, (allIdx * 2) - 1, 0, 1) - allStart).abs < 0.5);
         joinedOut = (allIdx < (activeCount - 1.5)) * ((BufRd.ar(1, regionTable, (allIdx * 2) + 2, 0, 1) - allEnd).abs < 0.5);
-        retriggerOffset = Sweep.ar(loopTrigger,
+        retriggerOffset = Sweep.ar((loopTrigger + jumpGoA).clip(0, 1),
             SampleRate.ir * BufRateScale.kr(activeBuf) * rate.abs * clockSignals[3]);
         retriggerFrame = Select.ar(reverse, [
             regionStart + retriggerOffset,
             (regionEnd - 1) - retriggerOffset
         ]);
-        retriggerGate = SetResetFF.ar(loopTrigger,
+        retriggerGate = SetResetFF.ar((loopTrigger + jumpGoA).clip(0, 1),
             (T2A.ar((Changed.kr(samplePlayback) + Changed.kr(sampleBeats) + Changed.kr(activeBuf) + Changed.kr(sampleOn)).clip(0, 1))
-                + (clockSignals[2] * (1 - clockSignals[3]))).clip(0, 1) * (1 - loopTrigger));
+                + (clockSignals[2] * (1 - clockSignals[3]))).clip(0, 1) * (1 - loopTrigger) * (1 - jumpGoA));
         playbackGate = Select.ar(samplePlayback.clip(0, 4), [
             DC.ar(1), clockSignals[3],
             clockSignals[3] * retriggerGate * (retriggerOffset < regionLen),
@@ -1025,10 +1108,10 @@
         // the high edge in reverse. Stem mode plays the whole file, unfaded.
         readSpeed = Select.kr(samplePlayback.clip(0, 4), [
             SampleRate.ir * BufRateScale.kr(activeBuf) * rate.abs,
-            regionLen / (loopBeats * 60 / bpm.clip(30, 300)),
+            regionLen / loopSecs,
             SampleRate.ir * BufRateScale.kr(activeBuf) * rate.abs,
             1,
-            Select.kr(hasRegion, [regionLen, allTotal]) / (loopBeats * 60 / bpm.clip(30, 300))
+            Select.kr(hasRegion, [regionLen, allTotal]) / loopSecs
         ]);
         lowMs = Select.kr(reverse, [fadeInMs, fadeOutMs]).clip(0, 50);
         highMs = Select.kr(reverse, [fadeOutMs, fadeInMs]).clip(0, 50);
@@ -1050,7 +1133,19 @@
             DC.ar(1),
             allGain
         ]).clip(0, 1);
-        playbackGate = playbackGate * edgeGain;
+        // Pad jumps: out, jump (silent for its block), in; a pad region fades
+        // out before the loop boundary that ends it.
+        padDuck = Sweep.ar(T2A.ar(jumpGo), 1) - ControlDur.ir;
+        padDuck = Select.ar(jumpPending, [
+            Select.ar(fadeInMs > 0, [padDuck >= 0, (padDuck * 1000 / fadeInMs.max(0.01)).clip(0, 1)]),
+            // A second hit while a jump is pending (TDelay ignores it, and
+            // the jump takes its region) does not restart the fade.
+            (1 - Sweep.ar(T2A.ar(t_jump * (1 - Delay1.kr(jumpPending))), 1000 / fadeOutMs.max(0.01))).clip(0, 1)
+        ]);
+        padEdge = Select.ar(padActive * (fadeOutMs > 0), [
+            DC.ar(1), ((1 - loopPhase) * loopSecs * 1000 / fadeOutMs.max(0.01)).clip(0, 1)
+        ]);
+        playbackGate = playbackGate * edgeGain * padDuck * padEdge;
         // Step sequencer voice. With ~erroneusSequencerInSynth = false the SynthDef is
         // built without any sequencer UGens (an A/B switch for CPU comparisons).
         // Otherwise seqOn = 0 leaves every path below untouched.
@@ -1781,6 +1876,7 @@
             ~erroneusRegionBuffers = Array.fill(4, { Array.fill(2, { Buffer.alloc(s, ~erroneusRegionMax * 2, 1) }) });
             ~erroneusRegionCumBuffers = Array.fill(4, { Array.fill(2, { Buffer.alloc(s, ~erroneusRegionMax + 1, 1) }) });
             ~erroneusRegionResetBanks.value;
+            ~erroneusHitGains = Array.fill(4, 1);
             OSCdef(\erroneusRegionBank, { |msg|
                 var track = msg[3].asInteger;
                 if(track >= 0 and: { track < 4 }, { ~erroneusRegionActiveBank[track] = msg[4].asInteger });
@@ -1828,7 +1924,8 @@
                     \in, ~erroneusTrackBuses[i].index,
                     \out, ~erroneusMixBus.index,
                     \voice, i,
-                    \amp, ~erroneusTrackParams[i][\amp]
+                    \amp, ~erroneusTrackParams[i][\amp],
+                    \hitGain, ~erroneusHitGains[i]
                 ])
             });
             ~erroneusInsertKinds.do({ |kind| 4.do({ |i| ~erroneusInsertRestart.value(kind, i); }) });

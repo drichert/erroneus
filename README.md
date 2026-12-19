@@ -58,7 +58,7 @@ Each track needs a loaded audio file to make sound; an unloaded track is silent.
 
 `erroneus-main-gui.scd` opens a consolidated panel: one column per track (grain sync, reset, mute, a vertical level fader with stereo meters, 14 sound-shaping sliders, a filter box and an EQ box), plus master stereo meters, with master BPM/transport, PANIC and SILENCE ALL on top. The **Samples...**, **Modulation...** and **Sequencer...** buttons open the other windows. It loads `erroneus-meter-gui.scd` from the same folder (evaluate that file first if the IDE cannot resolve the panel's path).
 
-Every window shows the engine's current values and follows changes made anywhere else (another window, a project load, code, eventually MIDI). PANIC mutes every track (levels kept), stops the sequencers and pauses the clock; SILENCE ALL sets every level to zero. Reset track restores the track's 14 parameters, free grain sync and its default filter and EQ.
+Every window shows the engine's current values and follows changes made anywhere else (another window, a project load, code, eventually MIDI). PANIC mutes every track (levels kept), stops the sequencers and pauses the clock; SILENCE ALL sets every level to zero. Reset track restores the track's 14 parameters, free grain sync, its default filter and EQ, and its pad hit gain.
 
 Track meters display measured post-fader, pre-mute stereo sample peaks, including while muted, and the master meters display peaks after the master limiter, on a -60 to 0 dBFS scale with numeric left/right peak readings. The fader uses a dB scale with silence at the bottom and unity at the top. Mute silences a track without changing its fader or interrupting its playback and processing; unmute restores its previous level. Mute survives Reset track.
 
@@ -236,11 +236,19 @@ With an Akai MPD32 connected over USB and its preset 1 set to "Erroneus" (see `M
 | Faders 2, 4, 6, 8 | Selection morph of tracks 1–4 |
 | Knobs 1–8 | Selected track: Grains/sec, Grain length, Grain pitch, Position, Scan Hz, Position drift, Resonator Hz, Ring decay |
 | Knobs 1–8, bank B | Selected track: filter Cutoff, filter Res, Mod 1 rate, Mod 1 depth, Mod 2 rate, Mod 2 depth, Env 1 depth; knob 8 the metronome |
+| Pads, banks A–D | Tracks 1–4: pad N jumps to the track's Nth region and keeps playing, at a gain set by velocity |
 | S1–S4 | Select track 1–4 |
 | S5, S6, S8 | Mute/unmute the selected track, reset it, PANIC |
 | Play, Stop, Rewind | Resume the clock; pause it (a second Stop goes to bar 1); bar 1 |
 
-Knobs and faders **pick up**: after the value has changed elsewhere (a window, a project, another selected track), a control does nothing until you move it to the current value, and then follows. The main window's MIDI line lists controls waiting for pickup and which way to move them. The pads are not mapped yet.
+Knobs and faders **pick up**: after the value has changed elsewhere (a window, a project, another selected track), a control does nothing until you move it to the current value, and then follows. The main window's MIDI line lists controls waiting for pickup and which way to move them.
+
+**Pads.** The pad bank is the track (A track 1 … D track 4). Pad N plays the track's Nth selected region, in file order, or with nothing selected the file's Nth region; a pad with no such region does nothing, and a track needs its waveform analysis first. A hit moves Position (the granular read point) to the region's start and jumps direct playback there:
+
+- Free and Stem carry on playing from the region's start.
+- Sync, Retrigger and Sync All play from the region's start, at the mode's speed, until the next loop boundary. The rotation then continues with the region after it.
+
+The jump fades the sound out and in using the track's Fade out and Fade in times; at 0 ms it cuts out and back in, with a gap of about 3 ms. Velocity sets the track's hit gain, from 0 dB at full velocity down to −24 dB (`~erroneusPadVelocityRangeDb`); it multiplies Level, which the pad leaves alone, and holds until the next hit. Reset track returns the hit gain to 0 dB. While a step sequence plays, it controls direct playback and a pad moves only Position. Choosing pad regions in the Samples window comes later.
 
 ### Position reference
 

@@ -1,7 +1,7 @@
 // Headless checks of the MIDI adapter (erroneus-midi.scd): the MPD32 map
 // against the registry and the preset, pickup (catch and jump), release on
 // changes from elsewhere and on track selection, presses and named actions,
-// MMC transport, ignored messages, selection morph and the rate limit. No
+// MMC transport, ignored messages, selection morph, pads and the rate limit. No
 // device or server: messages go straight to ~erroneusMidiHandle, and a
 // stand-in clock replaces time.
 // Run from the repository root: sclang -D tests/midi.scd
@@ -37,7 +37,9 @@ try({
         }
         { b[\command].notNil } {
             var c = ~erroneusCommands[b[\command]];
-            if(c.isNil or: { c[\args].size != (b[\args] ? []).size }, { fail.(b[\label] ++ " has a bad command") });
+            // velocity: true appends the press value.
+            if(c.isNil or: { c[\args].size != ((b[\args] ? []).size + (b[\velocity] == true).binaryValue) }, {
+                fail.(b[\label] ++ " has a bad command") });
         }
         { b[\action].notNil } { if(~erroneusMidiActions[b[\action]].isNil, { fail.(b[\label] ++ " has no action") }) }
         { fail.(b[\label] ++ " has no target") };
@@ -51,6 +53,14 @@ try({
             fail.("faders 1, 3, 5, 7 are track levels") });
         if(map[\bindings].select({ |b| b[\param] == \selectionMorph }).collect(_[\track]) != [0, 1, 2, 3], {
             fail.("faders 2, 4, 6, 8 morph tracks 1-4") });
+        // Pads: notes 36-99 on channel 1, 16 per bank, bank = track.
+        {
+            var pads = map[\bindings].select({ |b| b[\msg] == \note });
+            if(pads.collect(_[\num]) != (36..99) or: { pads.any({ |b| b[\chan] != 0 }) }, { fail.("pads are notes 36-99") });
+            if(pads.collect({ |b| b[\args] }) != (0..63).collect({ |i| [i div: 16, i % 16] }), {
+                fail.("pad bank A-D is track 1-4, pads 1-16 in order") });
+            if(pads.any({ |b| b[\command] != \pad or: { b[\velocity] != true } }), { fail.("pads hit with velocity") });
+        }.value;
     }.value;
 
     // Placeholder engine state.
@@ -178,6 +188,56 @@ try({
     if(~erroneusGet.value(\selectionMorph, 2) != 1 or: { entry[\selected] != [6, 7, 8, 9] }, {
         fail.("fader 6 morphs track 3 to B: " ++ entry[\selected]) });
     if(heard.any({ |h| h == [\selectionMorph, 2, 1, \mpd32] }).not, { fail.("the morph is announced") });
+
+    // Pads. Track 3 has the waveform above (regions every 100 frames), with
+    // R0-R3 selected; a stand-in synth records the jumps.
+    {
+        var jumps = List.new, gainAt = { |v| ~erroneusPadVelocityGain.value(v / 127) };
+        ~erroneusTracks = Array.fill(4, { IdentityDictionary(know: true).put(\set, { |self ...args| jumps.add(args) }) });
+        ~erroneusHitGains = Array.fill(4, 1);
+        entry[\selected] = [0, 1, 2, 3];
+        heard.clear;
+        // Bank C pad 2 (note 69): track 3's second selected region, R1.
+        if(~erroneusMidiHandle.value(\note, 0, 69, 127).not, { fail.("pad C2 is bound") });
+        if(jumps.last != [\jumpStart, 100, \jumpEnd, 200, \t_jump, 1], { fail.("pad C2 jumps to R1: " ++ jumps.last) });
+        if(near.(~erroneusGet.value(\position, 2), 0.1).not, { fail.("a pad moves Position to the region start") });
+        if(~erroneusGet.value(\hitGain, 2) != 1, { fail.("full velocity plays at Level") });
+        if(heard.any({ |h| h == [\hitGain, 2, 1, \mpd32] }).not or: { heard.any({ |h| h[0] == \position and: { h[3] == \mpd32 } }).not }, {
+            fail.("a pad hit is announced with the source \\mpd32") });
+        // Softer hits are quieter, down to the velocity range; Level is untouched.
+        {
+            var level = ~erroneusGet.value(\amp, 2);
+            ~erroneusMidiHandle.value(\note, 0, 68, 1);
+            if(near.(~erroneusGet.value(\hitGain, 2), gainAt.(1)).not
+                or: { near.(gainAt.(1).ampdb, ~erroneusPadVelocityRangeDb.neg, 0.3).not }, {
+                fail.("the softest hit is about the velocity range below full: " ++ ~erroneusGet.value(\hitGain, 2)) });
+            if(~erroneusGet.value(\amp, 2) != level, { fail.("a pad hit leaves Level alone") });
+            if(jumps.last != [\jumpStart, 0, \jumpEnd, 100, \t_jump, 1], { fail.("pad C1 jumps to R0") });
+        }.value;
+        // A note off (velocity 0) does nothing; the hit gain holds.
+        jumps.clear;
+        ~erroneusMidiHandle.value(\note, 0, 68, 0);
+        if(jumps.notEmpty or: { near.(~erroneusGet.value(\hitGain, 2), gainAt.(1)).not }, { fail.("a release does nothing") });
+        // Pad 5 with four regions selected has no region: nothing happens.
+        ~erroneusMidiHandle.value(\note, 0, 72, 100);
+        if(jumps.notEmpty or: { near.(~erroneusGet.value(\hitGain, 2), gainAt.(1)).not }, {
+            fail.("a pad past the selected regions does nothing") });
+        // With nothing selected, pad N is the file's Nth region.
+        entry[\selected] = [];
+        ~erroneusMidiHandle.value(\note, 0, 72, 100);
+        if(jumps.last != [\jumpStart, 400, \jumpEnd, 500, \t_jump, 1], { fail.("pad C5 jumps to the file's R4: " ++ jumps.last) });
+        // A track without a ready waveform has no pad regions.
+        jumps.clear;
+        ~erroneusMidiHandle.value(\note, 0, 36, 100);
+        if(jumps.notEmpty or: { ~erroneusGet.value(\hitGain, 0) != 1 }, { fail.("a pad on a track without regions does nothing") });
+        // Reset track returns the hit gain to 1.
+        ~erroneusDispatch.value(\resetTrack, [2], \test);
+        if(~erroneusGet.value(\hitGain, 2) != 1, { fail.("reset track restores the hit gain") });
+        // The command checks its arguments.
+        if(~erroneusDispatch.value(\pad, [2, 16, 1], \test) or: { ~erroneusDispatch.value(\pad, [5, 0, 1], \test) }, {
+            fail.("pads 0-15 on tracks 0-3 only") });
+        ~erroneusTracks = Array.fill(4, nil);
+    }.value;
 
     // Rate limit: at most ~erroneusMidiMaxHz dispatches per binding; the
     // latest held value follows when the interval ends.
