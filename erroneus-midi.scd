@@ -20,6 +20,11 @@
 //                  0-3, \selected or nil for global ones. The 0-127 value is a
 //                  normalized position (setNormalized). pickup: \catch (the
 //                  map's default) or \jump, see below.
+//                  alt: an alternate target while a condition holds,
+//                  (param, when: { |track| ... }, steps), e.g. the density
+//                  knob sets grain sync while the track's grains are synced.
+//                  steps limits a stepped parameter to some of its values:
+//                  the knob's range covers only those.
 //   command, args  a dispatcher command, run when the control is pressed
 //                  (value above 0); releases are ignored. velocity: true
 //                  appends the press value as 0-1 to args (pads)
@@ -66,9 +71,16 @@
         b.add((msg: \cc, chan: 0, num: faders[t * 2 + 1], param: \selectionMorph, track: t,
             label: "Fader " ++ (t * 2 + 2)));
     });
-    // Knob bank A: the selected track's grain controls.
-    [\density, \grainDur, \pitch, \position, \scanHz, \spray, \root, \ringTime].do({ |key, i|
-        b.add((msg: \cc, chan: 0, num: knobsA[i], param: key, track: \selected, label: "Knob A" ++ (i + 1)));
+    // Knob bank A: the selected track's grain controls, then its filter.
+    // While the track's grains are synced to the clock, density does nothing,
+    // so knob A1 sets the grain division instead (1/4 to 1/64; Free stays in
+    // the Grain sync menu).
+    [\density, \grainDur, \pitch, \position, \scanHz, \spray, 'filter.cutoff', 'filter.res'].do({ |key, i|
+        b.add((msg: \cc, chan: 0, num: knobsA[i], param: key, track: \selected, label: "Knob A" ++ (i + 1))
+            .putAll(if(key == \density, {
+                (alt: (param: \grainDivision, steps: [1, 2, 4, 8, 16],
+                    when: { |track| (~erroneusGet.value(\grainDivision, track) ? 0) > 0 }))
+            }, { () })));
     });
     // Knob bank B: the selected track's filter and modulators, and the click.
     [['filter.cutoff', \selected], ['filter.res', \selected], [\mod1Rate, \selected], [\mod1Depth, \selected],
@@ -181,13 +193,40 @@
 
 // The parameter address a binding means right now.
 ~erroneusMidiTrack = { |b| ~erroneusResolveTrack.value(b[\track]) };
+// What the binding controls right now: (param, track, steps), the alternate
+// target while its condition holds.
+~erroneusMidiTarget = { |b|
+    var track = ~erroneusMidiTrack.value(b), alt = b[\alt];
+    if(alt.notNil and: { alt[\when].value(track) == true }, {
+        (param: alt[\param], track: track, steps: alt[\steps])
+    }, {
+        (param: b[\param], track: track)
+    })
+};
+// A target's value as a 0-1 position, and setting it from one.
+~erroneusMidiTargetNormal = { |target|
+    var steps = target[\steps], i;
+    if(steps.isNil, { ~erroneusGetNormalized.value(target[\param], target[\track]) }, {
+        i = steps.indexOf(~erroneusGet.value(target[\param], target[\track]));
+        i !? { i / (steps.size - 1).max(1) }
+    })
+};
+~erroneusMidiTargetSet = { |target, n|
+    var steps = target[\steps];
+    if(steps.isNil, {
+        ~erroneusDispatch.value(\setNormalized, [target[\track], target[\param], n], ~erroneusMidiSource)
+    }, {
+        ~erroneusDispatch.value(\set, [target[\track], target[\param],
+            steps[(n.clip(0, 1) * (steps.size - 1)).round.asInteger]], ~erroneusMidiSource)
+    })
+};
 
 // Bindings whose control was moved but has not caught its value yet, with the
 // direction to move it: [label, param, track, \up | \down].
 ~erroneusMidiWaiting = {
     ~erroneusMidiBindings.select({ |b| b[\waiting] == true }).collect({ |b|
-        var target = ~erroneusGetNormalized.value(b[\param], ~erroneusMidiTrack.value(b));
-        [b[\label], b[\param], ~erroneusMidiTrack.value(b), if((target ? 0) >= b[\last], \up, \down)]
+        var t = ~erroneusMidiTarget.value(b), target = ~erroneusMidiTargetNormal.value(t);
+        [b[\label], t[\param], t[\track], if((target ? 0) >= b[\last], \up, \down)]
     })
 };
 
@@ -214,12 +253,12 @@
 // ---- Handling messages ----
 // A continuous control moved to n (0-1).
 ~erroneusMidiMove = { |b, n|
-    var track = ~erroneusMidiTrack.value(b), info = ~erroneusParamInfo.value(b[\param], track), target, last, tol;
+    var dest = ~erroneusMidiTarget.value(b), info = ~erroneusParamInfo.value(dest[\param], dest[\track]), target, last, tol;
     tol = ~erroneusMidiPickupTolerance;
     // A parameter that does not exist right now (an insert parameter the
     // current module lacks) is skipped quietly.
     if(info.notNil, {
-        target = ~erroneusGetNormalized.value(b[\param], track);
+        target = ~erroneusMidiTargetNormal.value(dest);
         last = b[\last];
         // The value changed without a notification since this control set it:
         // pick it up again.
@@ -237,10 +276,10 @@
         if(b[\caught] or: { b[\pickup] == \jump }, {
             ~erroneusMidiLimited.value(b, {
                 // A held value may arrive after the selection moved on; it
-                // applies to the track the control means now.
-                var t = ~erroneusMidiTrack.value(b);
-                ~erroneusDispatch.value(\setNormalized, [t, b[\param], n], ~erroneusMidiSource);
-                b[\sent] = ~erroneusGetNormalized.value(b[\param], t);
+                // applies to what the control means now.
+                var t = ~erroneusMidiTarget.value(b);
+                ~erroneusMidiTargetSet.value(t, n);
+                b[\sent] = ~erroneusMidiTargetNormal.value(t);
             });
         });
     });
@@ -298,6 +337,8 @@
                 // Another track is selected: selected-track bindings now mean other values.
                 { key == \selectedTrack } { if(b[\track] == \selected, { ~erroneusMidiRelease.value(b) }) }
                 { param == key and: { bound == track } } { ~erroneusMidiRelease.value(b) }
+                // The alternate target changed, or its condition may have.
+                { b[\alt] !? { |a| a[\param] == key } ? false and: { bound == track } } { ~erroneusMidiRelease.value(b) }
                 // A new insert module: its parameters have new meanings.
                 { bound == track and: { param.asString.beginsWith(key.asString ++ ".") } } { ~erroneusMidiRelease.value(b) };
             });

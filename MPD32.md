@@ -11,7 +11,7 @@ To capture again: `aseqdump -p "Akai MPD32"`.
 
 ## Working preset: preset 1, "Erroneus"
 
-Preset 1 is preset 21 (the generic factory preset) with only the slot, the name and the pad notes changed, written from [mpd32/erroneus-preset.syx](mpd32/erroneus-preset.syx) (see *Writing presets from the computer*). Control assignments below are read from the preset dump, so they no longer depend on inference from captures.
+Preset 1 is preset 21 (the generic factory preset) with only the slot, the name, the pad notes and the switch modes (all momentary) changed, written from [mpd32/erroneus-preset.syx](mpd32/erroneus-preset.syx) (see *Writing presets from the computer*). Control assignments below are read from the preset dump, so they no longer depend on inference from captures.
 
 | Control | Message (MIDI channel 1) | Notes |
 |---|---|---|
@@ -38,7 +38,7 @@ The adapter (`erroneus-midi.scd`, see ARCHITECTURE.md) maps the Erroneus preset 
 |---|---|---|
 | Faders 1, 3, 5, 7 (bank A) | 20, 22, 24, 26 | Level, tracks 1–4 |
 | Faders 2, 4, 6, 8 (bank A) | 21, 23, 25, 27 | Selection morph, tracks 1–4 |
-| Knobs, bank A | 3, 9, 14–19 | Selected track: density, grain length, pitch, position, scan Hz, drift, resonator Hz, ring decay |
+| Knobs, bank A | 3, 9, 14–19 | Selected track: density, grain length, pitch, position, scan Hz, drift, filter cutoff, filter res. Knob 1 sets grain sync (1/4–1/64) instead of density while the track's grains are synced. |
 | Knobs, bank B | 52–55, 57–60 | Selected track: filter cutoff, filter res, mod 1 rate/depth, mod 2 rate/depth, env 1 depth; metronome |
 | Pads, banks A–D | Notes 36–99 | Tracks 1–4, pads 1–16: jump to the track's Nth region; velocity sets its level |
 | S1–S4 (bank A) | 28–31 | Select track 1–4 |
@@ -69,12 +69,12 @@ Akai doesn't document the preset SysEx format; the layout below was decoded on 2
 | 44 | 64 × 8 | Pads, banks A–D: `03`, channel (0 = ch 1), note, `00`, flag, `00 00 00` |
 | 556 | 24 × 7 | Knobs, control banks A–C: type, channel, CC, min, max, 2 more bytes |
 | 724 | 24 × 5 | Faders, control banks A–C: type, channel, CC, min, max |
-| 844 | 24 × 7 | Switches, control banks A–C: type, channel, CC, mode (1 momentary, probably 0 toggle), value, `00 00` |
+| 844 | 24 × 7 | Switches, control banks A–C: type, channel, CC, mode (0 momentary, 1 toggle: the switch latches, its light stays on, and it sends 127 and 0 on alternate presses), value, `00 00` |
 | 1012 | 20 | Undecoded (probably transport or note repeat) |
 | 1032 | 1 | `F7` |
 
 There is no checksum: the factory "Generic" presets 21–30 differ only in byte 7.
 
-**Writing.** Send the dump unchanged in form (command `10`) on Port 1, e.g. `amidi -p hw:X,0,0 -s file.syx`. The unit stores it in the slot named by byte 7 and replies `F0 47 00 6C 11 00 02 <slot> 00 F7`; resending a dump identical to what the slot already holds produced no reply. The unit keeps playing its previous copy of a preset after a write, even with the new name on screen, until you switch to another preset and back. Only change fields whose meaning is known; leave undecoded bytes as dumped.
+**Writing.** Send the dump unchanged in form (command `10`) on Port 1, e.g. `amidi -p hw:X,0,0 -s file.syx`. The unit stores it in the slot named by byte 7 and replies `F0 47 00 6C 11 00 02 <slot> 00 F7`; resending a dump identical to what the slot already holds produced no reply. Start a separate reader first to catch the reply (`amidi -p hw:X,0,0 -r reply.raw -t 10 &`), and check for it: on 2026-12-19 a send through the ALSA sequencer (`aseqsend`) and one with `amidi -s file -d` were not stored and got no reply, for reasons not found, while the same file sent with the reader running was stored. The raw port must be free (in SuperCollider, `~erroneusMidiDisconnect.value`). The unit keeps playing its previous copy of a preset after a write, even with the new name on screen, until you switch to another preset and back. Only change fields whose meaning is known; leave undecoded bytes as dumped.
 
 The Erroneus preset was made this way from preset 21. Factory backups are kept locally (`mpd32/dumps/`, git-ignored), not in the repository.
